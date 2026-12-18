@@ -34,7 +34,7 @@ int main(void)
   yt_friendly_error("ERROR: [youtube] abc: Something new happened\n", e, sizeof(e));
   CHECK(!strcmp(e, "Something new happened"));
   yt_friendly_error("ERROR: [youtube:tab] :ytsubs: This tab requires authentication\n", e, sizeof(e));
-  CHECK(strstr(e, "cookies.txt") != NULL);
+  CHECK(strstr(e, "Sign in") != NULL);
 
   char f[400];
   yt_format_for(480, f, sizeof(f));

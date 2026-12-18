@@ -337,10 +337,10 @@ void yt_friendly_error(const char *text, char *err, size_t errlen)
   for (const char *p = text; p && (p = strstr(p, "ERROR:")); p++) e = p;
   if (!text || !*text) { snprintf(err, errlen, "yt-dlp stopped without saying why"); return; }
   struct { const char *needle, *msg; } map[] = {
-    { "cookies are no longer valid", "Your YouTube sign-in expired. Export cookies.txt again." },
-    { "Sign in to confirm you", "YouTube wants you signed in. Add cookies.txt (see README)." },
-    { "Sign in to confirm your age", "Age-restricted: needs a signed-in cookies.txt." },
-    { "age-restricted", "Age-restricted: needs a signed-in cookies.txt." },
+    { "cookies are no longer valid", "Your YouTube sign-in expired. Run \"Get YouTube Cookies\" on your PC again." },
+    { "Sign in to confirm you", "YouTube wants you signed in. Run \"Get YouTube Cookies\" on your PC (Sign in and help)." },
+    { "Sign in to confirm your age", "Age-restricted: sign in first (run the PC helper)." },
+    { "age-restricted", "Age-restricted: sign in first (run the PC helper)." },
     { "Private video", "This video is private." },
     { "members-only", "This video is for channel members only." },
     { "Join this channel", "This video is for channel members only." },
@@ -363,7 +363,7 @@ void yt_friendly_error(const char *text, char *err, size_t errlen)
     if (map[i].msg && strstr(text, map[i].needle)) { snprintf(err, errlen, "%s", map[i].msg); return; }
   if (strstr(text, ":ytsubs") || strstr(text, ":ythistory") || strstr(text, "login required") ||
       strstr(text, "needs to be logged in") || strstr(text, "requires authentication")) {
-    snprintf(err, errlen, "Needs you signed in: add cookies.txt (see README).");
+    snprintf(err, errlen, "Sign in first: run \"Get YouTube Cookies\" on your PC (Sign in and help).");
     return;
   }
   const char *s = e ? e + 6 : text;

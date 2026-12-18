@@ -1142,48 +1142,51 @@ static void draw_help(canvas *c, view *v)
     snprintf(line, sizeof(line), "The code works for %ld:%02ld", left / 60, left % 60);
     osd_text(c, tx, y + 176, line, C_FAINT, 0, tw);
     y += (qs > 196 ? qs : 196) + 18;
+  } else if (state == AU_STARTING) {
+    osd_text(c, 40, y, "Getting a code from Google...", C_TEXT, 1, 0);
+    y += 40;
+    if (state == AU_FAILED && aerr[0]) { osd_text_wrap(c, 40, y, aerr, C_YELLOW, 0, W - 80, 2, 18); y += 38; }
   } else {
-    osd_text(c, 40, y, "SIGN IN WITH GOOGLE", C_ACCENT, 1, 0);
-    y += 26;
-    if (google_ok()) {
-      snprintf(line, sizeof(line), "Signed in as %s.", google_account[0] ? google_account : "your Google account");
-      osd_text(c, 40, y, line, C_GREEN, 0, W - 80); y += 20;
-      osd_text_wrap(c, 40, y, "Subscriptions, liked videos, playlists and channels come from your account. Press Y to sign out.", C_DIM, 0, W - 80, 2, 18);
-      y += 40;
-    } else if (!ytapi_has_client(api)) {
-      osd_text_wrap(c, 40, y, "This copy needs a one-time setup first: a free Google Cloud 'TV' app ID in youtube/google-client.txt on your storage. The README there walks you through it (about 5 minutes).", C_YELLOW, 0, W - 80, 3, 18);
-      y += 60;
-    } else if (state == AU_STARTING) {
-      osd_text(c, 40, y, "Getting a code from Google...", C_TEXT, 0, 0); y += 40;
-    } else {
-      osd_text_wrap(c, 40, y, "Press A. You'll get a QR code and a short code to enter on your phone, like signing in on a smart TV.", C_TEXT, 0, W - 80, 2, 18);
-      y += 40;
-      if (state == AU_FAILED && aerr[0]) { osd_text_wrap(c, 40, y, aerr, C_YELLOW, 0, W - 80, 2, 18); y += 38; }
-    }
-    osd_text(c, 40, y, "COOKIES.TXT (OPTIONAL)", C_ACCENT, 1, 0); y += 24;
+    /* Cookies from a PC are the main way to sign in. */
+    osd_text(c, 40, y, "SIGN IN", C_ACCENT, 1, 0); y += 26;
     if (cookies_ok) {
       time_t ct = (time_t)cookies_time;
       struct tm tm;
       localtime_r(&ct, &tm);
       strftime(t, sizeof(t), "%Y-%m-%d", &tm);
-      snprintf(line, sizeof(line), "cookies.txt from %s: watch history and watch later work too.", t);
-      osd_text(c, 40, y, line, C_GREEN, 0, W - 80);
-      y += 20;
+      snprintf(line, sizeof(line), "Signed in with cookies.txt from %s.", t);
+      osd_text(c, 40, y, line, C_GREEN, 0, W - 80); y += 20;
+      osd_text_wrap(c, 40, y, "Subscriptions, watch history, watch later, liked videos and playlists all work. Press A to reload if you refreshed it.", C_DIM, 0, W - 80, 2, 18);
+      y += 42;
     } else {
-      osd_text_wrap(c, 40, y, "Watch history, Watch later and age-restricted videos need a cookies.txt in youtube/ on your storage (see the README there).", C_DIM, 0, W - 80, 2, 18);
+      osd_text_wrap(c, 40, y, "On your Windows PC, run \"Get YouTube Cookies\" (in this core's windows folder, or the youtube folder on your storage). It copies your YouTube sign-in here, then press A.", C_TEXT, 0, W - 80, 3, 18);
+      y += 58;
+      osd_text_wrap(c, 40, y, "This gives you subscriptions, history, watch later, liked videos and playlists.", C_DIM, 0, W - 80, 2, 18);
       y += 40;
     }
-    y += 6;
+    /* QR / Google sign-in is optional: only when a Google app is set up. */
+    if (google_ok()) {
+      osd_text(c, 40, y, "SIGN IN WITH GOOGLE", C_ACCENT, 1, 0); y += 24;
+      snprintf(line, sizeof(line), "Also signed in as %s (Y to sign out).", google_account[0] ? google_account : "your Google account");
+      osd_text(c, 40, y, line, C_GREEN, 0, W - 80); y += 26;
+    } else if (ytapi_has_client(api)) {
+      osd_text(c, 40, y, "OR: QR SIGN-IN", C_ACCENT, 1, 0); y += 24;
+      osd_text_wrap(c, 40, y, "Press Start for a QR code to sign in with Google from your phone (no PC). Covers everything except history and watch later.", C_DIM, 0, W - 80, 2, 18);
+      y += 40;
+      if (state == AU_FAILED && aerr[0]) { osd_text_wrap(c, 40, y, aerr, C_YELLOW, 0, W - 80, 2, 18); y += 38; }
+    }
+    y += 4;
+    osd_text(c, 40, y, "STATUS", C_ACCENT, 1, 0); y += 24;
+    snprintf(line, sizeof(line), "yt-dlp: %s%s%s", ytdlp_version[0] ? ytdlp_version : "checking...",
+             update_note[0] ? " - " : "", update_note);
+    osd_text(c, 40, y, line, strcmp(ytdlp_version, "not found") ? C_TEXT : C_YELLOW, 0, W - 80); y += 20;
+    snprintf(line, sizeof(line), "Deno: %s    Core: %s", yenv.deno[0] ? "installed" : "not found (run the installer again)", CORE_VERSION);
+    osd_text(c, 40, y, line, yenv.deno[0] ? C_TEXT : C_YELLOW, 0, W - 80);
   }
-  osd_text(c, 40, y, "STATUS", C_ACCENT, 1, 0); y += 24;
-  snprintf(line, sizeof(line), "yt-dlp: %s%s%s", ytdlp_version[0] ? ytdlp_version : "checking...",
-           update_note[0] ? " - " : "", update_note);
-  osd_text(c, 40, y, line, strcmp(ytdlp_version, "not found") ? C_TEXT : C_YELLOW, 0, W - 80); y += 20;
-  snprintf(line, sizeof(line), "Deno: %s    Core: %s", yenv.deno[0] ? "installed" : "not found (run the installer again)", CORE_VERSION);
-  osd_text(c, 40, y, line, yenv.deno[0] ? C_TEXT : C_YELLOW, 0, W - 80);
   if (state == AU_WAITING) draw_hints(c, "B Cancel");
-  else if (google_ok()) draw_hints(c, "Y Sign out   A Reload cookies.txt   X Update yt-dlp   B Back");
-  else draw_hints(c, ytapi_has_client(api) ? "A Sign in   X Update yt-dlp   B Back" : "A Reload cookies.txt   X Update yt-dlp   B Back");
+  else if (google_ok()) draw_hints(c, "A Reload cookies.txt   Y Sign out of Google   X Update yt-dlp   B Back");
+  else if (ytapi_has_client(api)) draw_hints(c, "A Reload cookies.txt   Start QR sign-in   X Update yt-dlp   B Back");
+  else draw_hints(c, "A Reload cookies.txt   X Update yt-dlp   B Back");
 }
 
 static void draw_modal(canvas *c)
@@ -1312,8 +1315,7 @@ static void home_input(view *v)
   else if (h->api && google_ok()) open_list(h->label, h->api);
   else if (h->cookie && (cookies_ok || h->needs == 0)) open_list(h->label, h->cookie);
   else if (h->api || h->cookie) {
-    show_modal(h->label, h->needs == 2 ? "YouTube doesn't share this with apps that sign in with Google. It needs a cookies.txt (see Sign in and help)."
-                                       : "Sign in first: choose Sign in and help.");
+    show_modal(h->label, "To see this, sign in: run \"Get YouTube Cookies\" on your PC, then open Sign in and help and press A.");
   } else { import_cookies(); push_view(V_HELP, "Sign in and help"); }
 }
 
@@ -1426,13 +1428,11 @@ static void help_input(void)
     return;
   }
   if (state == AU_WAITING || state == AU_STARTING) return;
-  if (P(OK_BTN)) {
-    if (!google_ok() && ytapi_has_client(api)) auth_start();
-    else {
-      import_cookies();
-      show_toast(cookies_ok ? "cookies.txt loaded" : "No cookies.txt found");
-    }
+  if (P(OK_BTN)) {                                   /* A always reloads cookies.txt */
+    import_cookies();
+    show_toast(cookies_ok ? "cookies.txt loaded" : "No cookies.txt yet - run the PC helper");
   }
+  if (P(B_START) && ytapi_has_client(api) && !google_ok()) auth_start();
   if (P(ALT2_BTN) && google_ok()) {
     ytapi_sign_out(api);
     google_account[0] = 0;

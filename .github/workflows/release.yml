@@ -28,7 +28,7 @@ jobs:
         if: ${{ !steps.v.outputs.skip }}
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q libavformat-dev libavcodec-dev libswscale-dev libswresample-dev libavutil-dev ffmpeg unzip
+          sudo apt-get install -y -q libavformat-dev libavcodec-dev libswscale-dev libswresample-dev libavutil-dev ffmpeg unzip zip
           pip install ziglang
       - name: Test
         if: ${{ !steps.v.outputs.skip }}
@@ -57,8 +57,10 @@ jobs:
           cp build/youtube_libretro.so dist/
           cp replayos/youtube_install.sh replayos/youtube_uninstall.sh replayos/youtube_update.sh dist/
           cp install.sh deno-aarch64.tar.gz dist/
+          cp "windows/Get-YouTube-Cookies.cmd" windows/get-cookies.ps1 dist/
+          (cd windows && zip -q -X ../dist/youtube-pc-signin.zip "Get-YouTube-Cookies.cmd" get-cookies.ps1)
           echo "${{ steps.v.outputs.tag }}" > dist/VERSION
-          (cd dist && sha256sum youtube_libretro.so youtube_install.sh youtube_uninstall.sh youtube_update.sh install.sh deno-aarch64.tar.gz VERSION > SHA256SUMS)
+          (cd dist && sha256sum youtube_libretro.so youtube_install.sh youtube_uninstall.sh youtube_update.sh install.sh deno-aarch64.tar.gz VERSION "Get-YouTube-Cookies.cmd" get-cookies.ps1 youtube-pc-signin.zip > SHA256SUMS)
           cat dist/SHA256SUMS
       - name: Publish
         if: ${{ !steps.v.outputs.skip }}

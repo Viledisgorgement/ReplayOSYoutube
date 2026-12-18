@@ -68,11 +68,15 @@ command -v tar >/dev/null || die "tar is needed"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 FILES="youtube_libretro.so youtube_install.sh youtube_uninstall.sh youtube_update.sh deno-aarch64.tar.gz VERSION SHA256SUMS"
+PCFILES="Get-YouTube-Cookies.cmd get-cookies.ps1"   # the PC sign-in helper, dropped on the storage
 say "downloading from $BASE"
 for f in $FILES; do
   curl -fsSL --connect-timeout 15 --retry 3 -o "$TMP/$f" "$BASE/$f" || die "download failed: $f (no internet, or the repo is still private?)"
 done
-( cd "$TMP" && sha256sum -c --quiet SHA256SUMS ) || die "checksum mismatch - download corrupted, not installing"
+for f in $PCFILES; do
+  grep -q " $f\$" "$TMP/SHA256SUMS" && curl -fsSL --connect-timeout 15 --retry 3 -o "$TMP/$f" "$BASE/$f" || true
+done
+( cd "$TMP" && sha256sum -c --quiet --ignore-missing SHA256SUMS ) || die "checksum mismatch - download corrupted, not installing"
 say "release $(cat "$TMP/VERSION"): checksums OK"
 
 # Programs go on the SD card, not the storage: an NFS share is remounted when
@@ -120,12 +124,14 @@ cp "$TMP/VERSION" "$STORAGE/youtube/VERSION"
 cp "$TMP/youtube_install.sh" "$TMP/youtube_uninstall.sh" "$TMP/youtube_update.sh" "$EXTRA/"
 chmod 755 "$EXTRA/youtube_install.sh" "$EXTRA/youtube_uninstall.sh" "$EXTRA/youtube_update.sh" ||
   say "warning: could not mark the Extras scripts executable"
+mkdir -p "$STORAGE/youtube/pc-signin"
+for f in $PCFILES; do [[ -f $TMP/$f ]] && cp "$TMP/$f" "$STORAGE/youtube/pc-signin/$f"; done
 say "core and scripts copied"
 
 rc=0
 bash "$EXTRA/youtube_install.sh" "${RESTARTARG[@]}" || rc=$?
 if [[ ! -f $STORAGE/youtube/cookies.txt ]]; then
-  say "to sign in: put a cookies.txt in $STORAGE/youtube/ (see README.txt there)"
+  say "to sign in: on your PC, run $STORAGE/youtube/pc-signin/Get-YouTube-Cookies.cmd (see README.txt)"
 fi
 say "update later from Extra > youtube_update.sh (or the core offers it), remove with Extra > youtube_uninstall.sh"
 exit $rc
