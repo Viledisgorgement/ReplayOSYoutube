@@ -10,7 +10,9 @@ int main(void)
   char l1[] = "dQw4w9WgXcQ|Never Gonna|Rick|UCuAXFkgsw1L7xaCfnd5JJOw|212.0|1500000000|not_live|Youtube|https://www.youtube.com/watch?v=dQw4w9WgXcQ";
   CHECK(yt_parse_item(sep(l1), &it) == 0);
   CHECK(!strcmp(it.id, "dQw4w9WgXcQ") && !strcmp(it.channel, "Rick") && it.duration == 212);
-  CHECK(it.views == 1500000000LL && !it.live && !it.is_list);
+  CHECK(it.views == 1500000000LL && !it.live && !it.is_list && !it.is_short);
+  char ls[] = "shrt1234567|A Short|Rick|UC1|30|9000|not_live|Youtube|https://www.youtube.com/shorts/shrt1234567";
+  CHECK(yt_parse_item(sep(ls), &it) == 0 && it.is_short && !it.is_list);
   char l2[] = "PLabc|My list|Me|||||YoutubeTab|https://www.youtube.com/playlist?list=PLabc";
   CHECK(yt_parse_item(sep(l2), &it) == 0 && it.is_list && it.views == -1 && it.duration == 0);
   char l3[] = "abc|Live|C|UC1|NA|10|is_live|Youtube|";

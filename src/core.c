@@ -341,12 +341,11 @@ static void result_free(result *r)
   yt_stream_free(&r->stream);
 }
 
-/* A Short: flagged as one by the feed, or a vertical clip of a minute or less. */
+/* A Short: flagged as one by the feed (contentType, reel endpoint, /shorts/ URL).
+ * Duration alone isn't used -- plenty of normal videos are under a minute. */
 static int item_is_short(const yt_item *it)
 {
-  if (it->is_list) return 0;
-  if (it->is_short) return 1;
-  return it->duration > 0 && it->duration <= 60;
+  return !it->is_list && it->is_short;
 }
 
 /* Drop Shorts from a fetched list in place. */

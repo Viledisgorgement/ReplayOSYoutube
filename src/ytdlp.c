@@ -283,6 +283,7 @@ int yt_parse_item(char *line, yt_item *it)
   it->is_list = !strcmp(f[7], "YoutubeTab") ||
                 (strstr(it->url, "list=") && !strstr(it->url, "watch?")) ||
                 strstr(it->url, "/channel/") || strstr(it->url, "/@");
+  it->is_short = !it->is_list && strstr(it->url, "/shorts/") != NULL;
   if (!it->id[0]) return -1;
   if (!it->url[0] && !it->is_list)
     snprintf(it->url, sizeof(it->url), "https://www.youtube.com/watch?v=%s", it->id);
