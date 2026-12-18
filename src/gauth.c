@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -18,6 +19,10 @@
 #define GOOGLE_CLIENT_SECRET ""
 #endif
 
+/* "YouTube on TV": the OAuth client of YouTube's TV app (youtube.com/tv). */
+#define TV_CLIENT_ID "861556708454-d6dlm3lh05idd8npek18k6be8ba3oc68.apps.googleusercontent.com"
+#define TV_CLIENT_SECRET "SboVhoG9s0rNafixCSGGKXAT"
+
 #define DEVICE_URL "https://oauth2.googleapis.com/device/code"
 #define TOKEN_URL "https://oauth2.googleapis.com/token"
 
@@ -30,11 +35,19 @@ static void trim(char *s)
   if (p != s) memmove(s, p, strlen(p) + 1);
 }
 
+static int yes(const char *v)
+{
+  return !strcasecmp(v, "yes") || !strcasecmp(v, "true") || !strcmp(v, "1") || !strcasecmp(v, "on");
+}
+
 int gauth_client_load(gclient *c, const char *file)
 {
   memset(c, 0, sizeof(*c));
-  snprintf(c->id, sizeof(c->id), "%s", GOOGLE_CLIENT_ID);
-  snprintf(c->secret, sizeof(c->secret), "%s", GOOGLE_CLIENT_SECRET);
+  gclient own;
+  memset(&own, 0, sizeof(own));
+  snprintf(own.id, sizeof(own.id), "%s", GOOGLE_CLIENT_ID);
+  snprintf(own.secret, sizeof(own.secret), "%s", GOOGLE_CLIENT_SECRET);
+  int use_own = 0;
   FILE *f = file ? fopen(file, "r") : NULL;
   if (f) {
     char line[512];
@@ -47,12 +60,22 @@ int gauth_client_load(gclient *c, const char *file)
       snprintf(val, sizeof(val), "%s", eq + 1);
       trim(key);
       trim(val);
-      if (!strcmp(key, "client_id") && val[0]) snprintf(c->id, sizeof(c->id), "%s", val);
-      if (!strcmp(key, "client_secret") && val[0]) snprintf(c->secret, sizeof(c->secret), "%s", val);
+      if (!strcmp(key, "client_id") && val[0]) snprintf(own.id, sizeof(own.id), "%s", val);
+      if (!strcmp(key, "client_secret") && val[0]) snprintf(own.secret, sizeof(own.secret), "%s", val);
+      if (!strcmp(key, "use_own_client")) use_own = yes(val);
     }
     fclose(f);
   }
-  return c->id[0] && c->secret[0] ? 0 : -1;
+  if (use_own) {
+    *c = own;
+    snprintf(c->scope, sizeof(c->scope), "%s", GAUTH_SCOPE);
+    return c->id[0] && c->secret[0] ? 0 : -1;
+  }
+  snprintf(c->id, sizeof(c->id), "%s", TV_CLIENT_ID);
+  snprintf(c->secret, sizeof(c->secret), "%s", TV_CLIENT_SECRET);
+  snprintf(c->scope, sizeof(c->scope), "%s", GAUTH_TV_SCOPE);
+  c->tv = 1;
+  return 0;
 }
 
 void gauth_urlencode(const char *in, char *out, size_t n)
@@ -108,7 +131,7 @@ static void google_error(const cJSON *j, char *err, size_t errlen)
   const char *e = jstr(j, "error"), *d = jstr(j, "error_description");
   if (!e) { snprintf(err, errlen, "Google said no"); return; }
   if (!strcmp(e, "invalid_client"))
-    snprintf(err, errlen, "Google doesn't know this app's client ID (check google-client.txt; it must be a 'TVs and Limited Input devices' client)");
+    snprintf(err, errlen, "Google won't accept this sign-in. Check for a core update, or use cookies.txt for now (own client: check google-client.txt)");
   else if (!strcmp(e, "access_denied")) snprintf(err, errlen, "Sign-in was cancelled on the phone");
   else if (!strcmp(e, "expired_token")) snprintf(err, errlen, "The code expired. Try again.");
   else if (!strcmp(e, "invalid_grant")) snprintf(err, errlen, "Your Google sign-in expired or was removed. Sign in again.");
@@ -120,10 +143,18 @@ static void google_error(const cJSON *j, char *err, size_t errlen)
 int gauth_device_start(const gclient *c, gdevice *d, char *err, size_t errlen, volatile int *cancel)
 {
   memset(d, 0, sizeof(*d));
-  char id[600], scope[200], body[1024];
+  char id[600], scope[600], body[1400];
   gauth_urlencode(c->id, id, sizeof(id));
-  gauth_urlencode(GAUTH_SCOPE, scope, sizeof(scope));
-  snprintf(body, sizeof(body), "client_id=%s&scope=%s", id, scope);
+  gauth_urlencode(c->scope[0] ? c->scope : GAUTH_SCOPE, scope, sizeof(scope));
+  int k = snprintf(body, sizeof(body), "client_id=%s&scope=%s", id, scope);
+  if (c->tv) {                                   /* what YouTube's TV app sends */
+    char dev[33];
+    FILE *r = fopen("/dev/urandom", "rb");
+    unsigned char b[16] = { 0 };
+    if (r) { if (fread(b, 1, sizeof(b), r) != sizeof(b)) memset(b, 0, sizeof(b)); fclose(r); }
+    for (int i = 0; i < 16; i++) snprintf(dev + 2 * i, 3, "%02x", b[i]);
+    snprintf(body + k, sizeof(body) - (size_t)k, "&device_id=%s&device_model=ytlr%%3A%%3A", dev);
+  }
   cJSON *j = post_form(DEVICE_URL, body, err, errlen, cancel);
   if (!j) return -1;
   const char *dc = jstr(j, "device_code"), *uc = jstr(j, "user_code"), *url = jstr(j, "verification_url");

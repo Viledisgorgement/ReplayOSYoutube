@@ -7,7 +7,7 @@ say() { echo "[youtube] $*"; }
 [[ $EUID -eq 0 ]] || { echo "[youtube] ERROR: run as root" >&2; exit 1; }
 rm -f /opt/replay/cores/youtube_libretro.so /opt/replay/cores/youtube_libretro.cfg
 rm -rf /media/sd/youtube/bin /media/sd/youtube/cache /media/sd/youtube/tmp /opt/replay/youtube
-rm -f /media/sd/youtube/cookies.txt /media/sd/youtube/cookies.imported /media/sd/youtube/last-update /media/sd/youtube/tmpdir
+rm -f /media/sd/youtube/google-token /media/sd/youtube/youtube-tv-token /media/sd/youtube/cookies.txt /media/sd/youtube/cookies.imported /media/sd/youtube/last-update /media/sd/youtube/tmpdir
 rmdir /media/sd/youtube 2>/dev/null || true
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 rm -f "$HERE/youtube_install.sh" "$HERE/youtube_update.sh"

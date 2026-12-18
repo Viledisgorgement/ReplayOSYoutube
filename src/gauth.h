@@ -2,9 +2,12 @@
  * the TV shows a QR code and a short code, you approve on your phone, and the
  * core keeps a refresh token on the SD card. HTTP goes through curl.
  *
- * It needs an OAuth client of type "TVs and Limited Input devices" from a
- * Google Cloud project with the YouTube Data API enabled: built in at compile
- * time (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET) or read from a file. */
+ * By default it signs in as "YouTube on TV" (the client YouTube's own TV app
+ * uses, like SmartTube does): nothing to set up, and the token works with
+ * YouTube's TV API (home, history, watch later...; see ytapi.h). A Google
+ * Cloud "TVs and Limited Input devices" client of your own (built in at compile
+ * time, or in google-client.txt with use_own_client = yes) switches to the
+ * official YouTube Data API instead. */
 #ifndef YT_GAUTH_H
 #define YT_GAUTH_H
 
@@ -13,6 +16,8 @@
 typedef struct {
   char id[256];
   char secret[128];
+  char scope[200];
+  int tv;                /* 1 = YouTube's TV client (TV API), 0 = your own (Data API) */
 } gclient;
 
 typedef struct {
@@ -24,9 +29,11 @@ typedef struct {
 } gdevice;
 
 #define GAUTH_SCOPE "https://www.googleapis.com/auth/youtube.readonly"
+#define GAUTH_TV_SCOPE "http://gdata.youtube.com https://www.googleapis.com/auth/youtube"
 
-/* The built-in client, overridden by `client_id = ...` / `client_secret = ...`
- * lines in file (if it exists). 0 when there is a client. */
+/* YouTube's TV client, unless file (if it exists) has `use_own_client = yes`:
+ * then the built-in client, overridden by `client_id = ...` /
+ * `client_secret = ...` lines. 0 when there is a client. */
 int gauth_client_load(gclient *c, const char *file);
 
 /* Step 1: get a code to show. 0 on success. */

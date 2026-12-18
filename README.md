@@ -9,7 +9,8 @@ your subscriptions, watch history, watch later, liked videos and playlists, and
   have on YouTube and crops them, so 4:3 fills your CRT; real 16:9 is letterboxed.
   Y cycles Auto, Fit, Zoom and Stretch (for 4:3 that was uploaded stretched).
 - **240p or 480-line output**, overscan margin, 50/60 Hz.
-- **One-click PC sign-in** for your account (subscriptions, history, watch later, liked, playlists), or an optional QR sign-in.
+- **Sign in like a smart TV:** the TV shows a code and a QR, you enter it on your phone, done.
+  Home, subscriptions, history, watch later, liked videos and playlists.
 - **Updates itself:** yt-dlp once a day, and the core offers new releases of this
   repo on its home screen.
 
@@ -39,41 +40,45 @@ system list.
 
 ## Sign in
 
-Without signing in you can search and watch. To get **Subscriptions**, **Watch history**,
-**Watch later**, **Liked videos** and **Your playlists**, sign in once with the PC helper.
+Without signing in you can search and watch. To get your **Home** feed, **Subscriptions**,
+**Watch history**, **Watch later**, **Liked videos** and **Your playlists**, sign in once:
 
-### The easy way: the PC helper
+1. On the TV, open **Sign in and help** and press **A**.
+2. The TV shows a code and a QR code. On your phone, scan the QR code (or go to
+   **google.com/device**), enter the code, pick your account and press **Allow**.
 
-The installer leaves a little Windows tool on your storage, at
-`youtube\pc-signin\Get-YouTube-Cookies.cmd` (e.g.
-`X:\Games\replayos\youtube\pc-signin\`). On your PC:
+That's it: the TV notices by itself, and stays signed in until you sign out (**Y** on the same
+screen) or remove "YouTube on TV" at
+[myaccount.google.com/permissions](https://myaccount.google.com/permissions).
 
-1. Make sure you're signed in to youtube.com in a browser on that PC.
-2. **Double-click `Get-YouTube-Cookies.cmd`.**
-
-It copies your YouTube sign-in into `youtube\cookies.txt` for you. Then on the TV, open
-**Sign in and help** and press **A** (or just reopen YouTube).
-
-It uses [yt-dlp](https://github.com/yt-dlp/yt-dlp)'s own browser-cookie reader, keeps only
-your Google/YouTube cookies, and sends nothing anywhere. **Firefox works best:** Chrome and
-Edge lock their cookies on current Windows, so if the helper can't read them, sign in to
-youtube.com in Firefox once and run it again.
-
-Run it again whenever the TV says your sign-in expired (every couple of weeks). The
-`cookies.txt` is a key to your account, so keep it to yourself; it only ever goes to
-YouTube, the same way your browser sends it. Using your account this way is against
-YouTube's terms, though Google rarely acts on it for ordinary viewing — your call.
+**How it works, and the fine print.** This is the same sign-in YouTube's own TV app uses
+(and SmartTube and other TV players), so there is nothing to set up and Google shows it as
+*YouTube on TV*. It's unofficial: the core borrows the TV app's identity rather than having
+its own Google-approved one, which is against YouTube's terms, and Google could stop it
+working some day. If it does, use the PC helper below until an update fixes it. Videos are
+still played without your account, so age-restricted and members-only videos may not play.
 
 "Continue watching" on the home screen is this TV's own history and always works, signed in
 or not.
 
-### Optional: QR sign-in with Google (no PC)
+### Fallback: the PC helper (cookies.txt)
 
-If you'd rather not touch a PC, the core can also sign in with a QR code like a smart TV
-app. It covers Subscriptions, Liked videos, Playlists and Channels, but **not** watch
-history or watch later (YouTube doesn't give those to apps). It takes a one-time Google
-Cloud setup, so most people just use the PC helper above. If you want it, see
-[docs/GOOGLE_SIGNIN.md](docs/GOOGLE_SIGNIN.md).
+The installer leaves a little Windows tool on your storage, at
+`youtube\pc-signin\Get-YouTube-Cookies.cmd` (e.g.
+`X:\Games\replayos\youtube\pc-signin\`). Make sure you're signed in to youtube.com in
+**Firefox** on that PC (Chrome and Edge lock their cookies on current Windows), then
+double-click it. It copies your YouTube sign-in into `youtube\cookies.txt`; on the TV, open
+**Sign in and help** and press **Start**. Run it again when the TV says it expired (every
+couple of weeks). `cookies.txt` is a key to your account, so keep it to yourself.
+
+When you're signed in both ways, the code sign-in is used for your lists. Shortcuts like
+`:ythistory` use it too.
+
+### Advanced: your own Google app
+
+If you'd rather use the official YouTube Data API with a Google Cloud app of your own, see
+[docs/GOOGLE_SIGNIN.md](docs/GOOGLE_SIGNIN.md). It's more work and gives less (no home,
+history or watch later).
 
 ## Controls
 
