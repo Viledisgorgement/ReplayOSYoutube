@@ -14,7 +14,15 @@ $ProgressPreference = 'SilentlyContinue'
 function Line($c, $t) { Write-Host $t -ForegroundColor $c }
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$dest = if ($args.Count -ge 1 -and $args[0]) { $args[0] } else { $here }
+# The core reads cookies.txt from the "youtube" folder. This helper ships inside
+# youtube\pc-signin\, so write one level up unless a folder was passed in.
+if ($args.Count -ge 1 -and $args[0]) {
+  $dest = $args[0]
+} elseif ((Split-Path -Leaf $here) -ieq 'pc-signin') {
+  $dest = Split-Path -Parent $here
+} else {
+  $dest = $here
+}
 $out = Join-Path $dest 'cookies.txt'
 
 Line Cyan   "================================================"

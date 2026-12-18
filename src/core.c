@@ -258,8 +258,12 @@ static char google_account[128];
 static int google_ok(void) { return api && ytapi_signed_in(api); }
 static void import_cookies(void)
 {
-  char src[600], dst[600];
+  char src[600], dst[600], alt[600];
   snprintf(src, sizeof(src), "%s/cookies.txt", data_dir);
+  /* the PC helper used to drop it in the pc-signin subfolder; take it from
+   * there too, newest wins */
+  snprintf(alt, sizeof(alt), "%s/pc-signin/cookies.txt", data_dir);
+  if (mtime_of(alt) > mtime_of(src)) snprintf(src, sizeof(src), "%s", alt);
   snprintf(dst, sizeof(dst), "%s/cookies.txt", home_dir);
   long long ms = mtime_of(src), md = mtime_of(dst);
   char stamp[600];
