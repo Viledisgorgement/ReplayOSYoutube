@@ -570,6 +570,7 @@ static void tv_lockup(const cJSON *v, yt_list *l)
   const char *style = tv_find(path(v, "contentImage"), "badgeStyle", NULL);
   if (style && strstr(style, "LIVE")) x.live = 1;
   if (!*type) type = "VIDEO";
+  if (strstr(type, "SHORT") || tv_find(v, "reelWatchEndpoint", NULL)) x.is_short = 1;
   tv_finish(l, &x, type);
 }
 
@@ -610,6 +611,7 @@ static void tv_tile(const cJSON *v, yt_list *l)
     if (vid) snprintf(x.id, sizeof(x.id), "%s", vid);
   }
   if (!*type) type = "VIDEO";
+  if (strstr(type, "SHORT") || tv_find(v, "reelWatchEndpoint", NULL)) x.is_short = 1;
   tv_finish(l, &x, type);
 }
 
@@ -629,6 +631,7 @@ static void tv_video(const cJSON *v, yt_list *l)
   if (t[0]) x.views = tv_count(t);
   const char *cid = tv_find(v, "browseId", "UC");
   if (cid) snprintf(x.channel_id, sizeof(x.channel_id), "%s", cid);
+  if (tv_find(v, "reelWatchEndpoint", NULL)) x.is_short = 1;
   tv_finish(l, &x, "VIDEO");
 }
 

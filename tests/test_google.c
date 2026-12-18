@@ -74,23 +74,26 @@ int main(void)
     "{\"text\":{\"simpleText\":\"3:33\"},\"style\":\"DEFAULT\"}}]}},"
     "\"metadata\":{\"tileMetadataRenderer\":{\"title\":{\"simpleText\":\"Old tile\"},\"lines\":["
     "{\"lineRenderer\":{\"items\":[{\"lineItemRenderer\":{\"text\":{\"runs\":[{\"text\":\"Tile Channel\"}]}}},"
-    "{\"lineItemRenderer\":{\"text\":{\"simpleText\":\"1.2M views\"}}}]}}]}}}}],"
+    "{\"lineItemRenderer\":{\"text\":{\"simpleText\":\"1.2M views\"}}}]}}]}}}},"
+    "{\"lockupViewModel\":{\"contentId\":\"SHRT1234567\",\"contentType\":\"LOCKUP_CONTENT_TYPE_SHORTS\","
+    "\"metadata\":{\"lockupMetadataViewModel\":{\"title\":{\"content\":\"A Short Clip\"}}}}}],"
     "\"continuations\":[{\"nextContinuationData\":{\"continuation\":\"SHELF\"}}]}}}}],"
     "\"continuations\":[{\"nextContinuationData\":{\"continuation\":\"LIST\"}}]}}}}}";
   yt_list l = { 0 };
   char cont[64];
   CHECK(ytapi_tv_parse(reply, &l, cont, sizeof(cont)) == 0);
-  CHECK(l.n == 3);
+  CHECK(l.n == 4);
   CHECK(!strcmp(cont, "LIST"));
-  if (l.n == 3) {
+  if (l.n == 4) {
     CHECK(!strcmp(l.items[0].id, "P9JXMVbPhfI") && !strcmp(l.items[0].title, "Fixing a CRT"));
     CHECK(!strcmp(l.items[0].channel, "Some Channel") && l.items[0].views == 539000);
-    CHECK(l.items[0].duration == 5834 && !l.items[0].is_list);
+    CHECK(l.items[0].duration == 5834 && !l.items[0].is_list && !l.items[0].is_short);
     CHECK(!strcmp(l.items[0].url, "https://www.youtube.com/watch?v=P9JXMVbPhfI"));
     CHECK(!strcmp(l.items[0].channel_id, "UCE5dIscvDxrb7CD5uiJJOiw"));
     CHECK(l.items[1].is_list && !strcmp(l.items[1].url, "api:playlist:PLabc123"));
     CHECK(!strcmp(l.items[2].title, "Old tile") && !strcmp(l.items[2].channel, "Tile Channel"));
     CHECK(l.items[2].duration == 213 && l.items[2].views == 1200000);
+    CHECK(!strcmp(l.items[3].title, "A Short Clip") && l.items[3].is_short);
   }
   yt_list_free(&l);
   DONE();

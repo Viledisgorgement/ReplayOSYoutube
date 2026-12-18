@@ -104,9 +104,9 @@ Xbox-style labels.
 ## Settings
 
 In-game menu → **System Settings**: video quality (240p–720p, 480p default), picture
-(default mode), volume (50%–300%, 100% default), output (480 lines or 240p), overscan
-margin, refresh rate, resume, play the next video, add what you watch to your YouTube
-history, daily yt-dlp update, info bar timeout.
+(default mode), volume (50%–300%, 100% default), hide Shorts (on by default), output (480
+lines or 240p), overscan margin, refresh rate, resume, play the next video, add what you
+watch to your YouTube history, daily yt-dlp update, info bar timeout.
 
 ## Shortcuts
 

@@ -28,6 +28,7 @@ typedef struct {
   long long views;      /* -1 = unknown */
   int live;             /* 1 = live now, 2 = upcoming */
   int is_list;          /* a playlist or channel, not a video */
+  int is_short;         /* a YouTube Short (vertical, short clip) */
 } yt_item;
 
 typedef struct {

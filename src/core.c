@@ -91,9 +91,10 @@ typedef struct {
   int osd_seconds;
   int autoplay;
   int volume;           /* playback volume, percent (100 = as-is) */
+  int hide_shorts;      /* leave Shorts out of feeds and lists */
 } settings;
 
-static settings cfg = { 480, 0, ASPECT_AUTO, 0, 60, 1, 1, 1, 4, 0, 100 };
+static settings cfg = { 480, 0, ASPECT_AUTO, 0, 60, 1, 1, 1, 4, 0, 100, 1 };
 static int cur_volume = 100;   /* the volume in use (the X menu changes it for the session) */
 
 static const int volume_steps[] = { 50, 75, 100, 125, 150, 200, 300 };
@@ -110,6 +111,7 @@ static const struct retro_variable variables[] = {
   { "youtube_mark_watched", "Add what you watch to YouTube history; On|Off" },
   { "youtube_autoupdate", "Update yt-dlp once a day; On|Off" },
   { "youtube_volume", "Volume; 100%|125%|150%|200%|300%|75%|50%" },
+  { "youtube_hide_shorts", "Hide Shorts; On|Off" },
   { "youtube_osd", "Info bar timeout; 4 s|2 s|8 s" },
   { NULL, NULL },
 };
@@ -137,6 +139,7 @@ static void read_settings(void)
   if ((v = getvar("youtube_mark_watched"))) cfg.mark_watched = !strcmp(v, "On");
   if ((v = getvar("youtube_autoupdate"))) cfg.autoupdate = !strcmp(v, "On");
   if ((v = getvar("youtube_volume"))) cfg.volume = atoi(v) > 0 ? atoi(v) : 100;
+  if ((v = getvar("youtube_hide_shorts"))) cfg.hide_shorts = !strcmp(v, "On");
   if ((v = getvar("youtube_osd"))) cfg.osd_seconds = atoi(v) > 0 ? atoi(v) : 4;
 }
 
@@ -338,6 +341,23 @@ static void result_free(result *r)
   yt_stream_free(&r->stream);
 }
 
+/* A Short: flagged as one by the feed, or a vertical clip of a minute or less. */
+static int item_is_short(const yt_item *it)
+{
+  if (it->is_list) return 0;
+  if (it->is_short) return 1;
+  return it->duration > 0 && it->duration <= 60;
+}
+
+/* Drop Shorts from a fetched list in place. */
+static void drop_shorts(yt_list *l)
+{
+  int w = 0;
+  for (int i = 0; i < l->n; i++)
+    if (!item_is_short(&l->items[i])) l->items[w++] = l->items[i];
+  l->n = w;
+}
+
 static void *worker(void *arg)
 {
   (void)arg;
@@ -365,9 +385,11 @@ static void *worker(void *arg)
     (void)t0;
     if (j.kind == JOB_LIST && ytapi_is_source(j.source)) {
       r.ok = ytapi_list(api, j.source, j.first, j.last, &r.list, r.err, sizeof(r.err), &wk.cancel) == 0;
+      if (r.ok && cfg.hide_shorts) drop_shorts(&r.list);
       logf_(RETRO_LOG_INFO, "api %s [%d:%d]: %s (%d items)", j.source, j.first, j.last, r.ok ? "ok" : r.err, r.list.n);
     } else if (j.kind == JOB_LIST) {
       r.ok = yt_list_fetch(&e, &ctl, j.source, j.first, j.last, &r.list, r.err, sizeof(r.err)) == 0;
+      if (r.ok && cfg.hide_shorts) drop_shorts(&r.list);
       logf_(RETRO_LOG_INFO, "list %s [%d:%d]: %s (%d items)", j.source, j.first, j.last, r.ok ? "ok" : r.err, r.list.n);
     } else if (j.kind == JOB_RESOLVE) {
       r.ok = yt_stream_resolve(&e, &ctl, j.item.id, cfg.quality, &r.stream, r.err, sizeof(r.err)) == 0;
