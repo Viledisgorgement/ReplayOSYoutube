@@ -575,19 +575,20 @@ typedef struct {
 static view views[MAX_VIEWS];
 static int nviews;
 
-/* api: what it reads after "Sign in with Google"; cookie: through yt-dlp with
- * cookies.txt (or anonymously). needs: 0 nothing, 1 any sign-in, 2 cookies only */
+/* api: what it reads after signing in with a code (when that sign-in can give
+ * it); cookie: through yt-dlp with cookies.txt (or anonymously). needs (for the
+ * cookie path): 0 nothing, 1 a sign-in */
 typedef struct { const char *label; const char *api; const char *cookie; int needs; int local; } home_item;
 static const home_item home_items[] = {
   { "Search", NULL, NULL, 0, 0 },
   { "Subscriptions", "api:subs", ":ytsubs", 1, 0 },
-  { "Recommended", NULL, ":ytrec", 0, 0 },
+  { "Recommended", "api:home", ":ytrec", 0, 0 },
   { "Continue watching", NULL, NULL, 0, 1 },
   { "Liked videos", "api:liked", ":ytfav", 1, 0 },
   { "Your playlists", "api:playlists", "https://www.youtube.com/feed/playlists", 1, 0 },
   { "Subscribed channels", "api:channels", "https://www.youtube.com/feed/channels", 1, 0 },
-  { "Watch history", NULL, ":ythistory", 2, 0 },
-  { "Watch later", NULL, ":ytwatchlater", 2, 0 },
+  { "Watch history", "api:history", ":ythistory", 1, 0 },
+  { "Watch later", "api:wl", ":ytwatchlater", 1, 0 },
   { "Sign in and help", NULL, NULL, 0, 0 },
 };
 #define NHOME ((int)(sizeof(home_items) / sizeof(home_items[0])))
@@ -673,8 +674,15 @@ static void load_list(view *v, int append)
   v->job_gen = submit(&j);
 }
 
+static int home_api(const home_item *h);
+
 static void open_list(const char *title, const char *source)
 {
+  for (int i = 0; i < NHOME; i++)                    /* :ythistory etc. from a shortcut: the signed-in list */
+    if (home_items[i].cookie && !strcmp(source, home_items[i].cookie) && home_api(&home_items[i])) {
+      source = home_items[i].api;
+      break;
+    }
   view *v = push_view(V_LIST, title);
   snprintf(v->source, sizeof(v->source), "%s", source);
   load_list(v, 0);
@@ -857,11 +865,12 @@ static void draw_hints(canvas *c, const char *hints)
 
 static void draw_bg(canvas *c) { osd_fill(c, 0, 0, W, H, C_BG); }
 
+static int home_api(const home_item *h) { return h->api && google_ok() && ytapi_supports(api, h->api); }
+
 static int home_available(const home_item *h)
 {
-  if (h->needs == 1) return google_ok() || cookies_ok;
-  if (h->needs == 2) return cookies_ok;
-  return 1;
+  if (home_api(h) || h->needs == 0) return 1;
+  return cookies_ok;
 }
 
 static void draw_home(canvas *c, view *v)
@@ -877,7 +886,7 @@ static void draw_home(canvas *c, view *v)
     int ok = home_available(&home_items[i]);
     osd_text(c, 64, y + 2, home_items[i].label, ok ? C_TEXT : C_DIM, 1, 0);
     if (!ok) {
-      const char *why = home_items[i].needs == 2 ? (google_ok() ? "needs cookies.txt" : "needs sign-in") : "needs sign-in";
+      const char *why = google_ok() ? "needs cookies.txt" : "needs sign-in";
       osd_text(c, W - 64 - osd_text_width(why, 0), y + 2, why, C_FAINT, 0, 0);
     }
     y += 34;
@@ -1156,35 +1165,33 @@ static void draw_help(canvas *c, view *v)
   } else if (state == AU_STARTING) {
     osd_text(c, 40, y, "Getting a code from Google...", C_TEXT, 1, 0);
     y += 40;
-    if (state == AU_FAILED && aerr[0]) { osd_text_wrap(c, 40, y, aerr, C_YELLOW, 0, W - 80, 2, 18); y += 38; }
   } else {
-    /* Cookies from a PC are the main way to sign in. */
     osd_text(c, 40, y, "SIGN IN", C_ACCENT, 1, 0); y += 26;
+    if (google_ok()) {
+      snprintf(line, sizeof(line), "Signed in as %s.", google_account[0] ? google_account : "your Google account");
+      osd_text(c, 40, y, line, C_GREEN, 0, W - 80); y += 20;
+      osd_text_wrap(c, 40, y, ytapi_is_tv(api) ? "Home, subscriptions, history, watch later, liked videos and playlists all work. Press Y to sign out."
+                                               : "Subscriptions, liked videos and playlists work (history and watch later need cookies.txt). Press Y to sign out.",
+                    C_DIM, 0, W - 80, 2, 18);
+      y += 42;
+    } else if (ytapi_has_client(api)) {
+      osd_text_wrap(c, 40, y, "Press A. The TV shows a code: on your phone, go to the address shown (or scan the QR code), enter the code and allow access. That's it.",
+                    C_TEXT, 0, W - 80, 3, 18);
+      y += 58;
+      if (state == AU_FAILED && aerr[0]) { osd_text_wrap(c, 40, y, aerr, C_YELLOW, 0, W - 80, 2, 18); y += 38; }
+    }
+    /* cookies.txt from a PC: the fallback */
     if (cookies_ok) {
       time_t ct = (time_t)cookies_time;
       struct tm tm;
       localtime_r(&ct, &tm);
       strftime(t, sizeof(t), "%Y-%m-%d", &tm);
-      snprintf(line, sizeof(line), "Signed in with cookies.txt from %s.", t);
-      osd_text(c, 40, y, line, C_GREEN, 0, W - 80); y += 20;
-      osd_text_wrap(c, 40, y, "Subscriptions, watch history, watch later, liked videos and playlists all work. Press A to reload if you refreshed it.", C_DIM, 0, W - 80, 2, 18);
-      y += 42;
-    } else {
-      osd_text_wrap(c, 40, y, "On your Windows PC, run \"Get YouTube Cookies\" (in this core's windows folder, or the youtube folder on your storage). It copies your YouTube sign-in here, then press A.", C_TEXT, 0, W - 80, 3, 18);
-      y += 58;
-      osd_text_wrap(c, 40, y, "This gives you subscriptions, history, watch later, liked videos and playlists.", C_DIM, 0, W - 80, 2, 18);
-      y += 40;
-    }
-    /* QR / Google sign-in is optional: only when a Google app is set up. */
-    if (google_ok()) {
-      osd_text(c, 40, y, "SIGN IN WITH GOOGLE", C_ACCENT, 1, 0); y += 24;
-      snprintf(line, sizeof(line), "Also signed in as %s (Y to sign out).", google_account[0] ? google_account : "your Google account");
+      snprintf(line, sizeof(line), "Also using cookies.txt from %s (Start reloads it).", t);
       osd_text(c, 40, y, line, C_GREEN, 0, W - 80); y += 26;
-    } else if (ytapi_has_client(api)) {
-      osd_text(c, 40, y, "OR: QR SIGN-IN", C_ACCENT, 1, 0); y += 24;
-      osd_text_wrap(c, 40, y, "Press Start for a QR code to sign in with Google from your phone (no PC). Covers everything except history and watch later.", C_DIM, 0, W - 80, 2, 18);
-      y += 40;
-      if (state == AU_FAILED && aerr[0]) { osd_text_wrap(c, 40, y, aerr, C_YELLOW, 0, W - 80, 2, 18); y += 38; }
+    } else if (!google_ok()) {
+      osd_text_wrap(c, 40, y, "Or, from a Windows PC: run \"Get YouTube Cookies\" (in the youtube folder on your storage), then press Start here.",
+                    C_DIM, 0, W - 80, 2, 18);
+      y += 42;
     }
     y += 4;
     osd_text(c, 40, y, "STATUS", C_ACCENT, 1, 0); y += 24;
@@ -1195,9 +1202,9 @@ static void draw_help(canvas *c, view *v)
     osd_text(c, 40, y, line, yenv.deno[0] ? C_TEXT : C_YELLOW, 0, W - 80);
   }
   if (state == AU_WAITING) draw_hints(c, "B Cancel");
-  else if (google_ok()) draw_hints(c, "A Reload cookies.txt   Y Sign out of Google   X Update yt-dlp   B Back");
-  else if (ytapi_has_client(api)) draw_hints(c, "A Reload cookies.txt   Start QR sign-in   X Update yt-dlp   B Back");
-  else draw_hints(c, "A Reload cookies.txt   X Update yt-dlp   B Back");
+  else if (google_ok()) draw_hints(c, "Y Sign out   Start Reload cookies.txt   X Update yt-dlp   B Back");
+  else if (ytapi_has_client(api)) draw_hints(c, "A Sign in   Start Reload cookies.txt   X Update yt-dlp   B Back");
+  else draw_hints(c, "Start Reload cookies.txt   X Update yt-dlp   B Back");
 }
 
 static void draw_modal(canvas *c)
@@ -1326,10 +1333,11 @@ static void home_input(view *v)
   const home_item *h = &home_items[v->sel];
   if (v->sel == 0) { push_view(V_SEARCH, "Search"); kb_r = 1; kb_c = 0; }
   else if (h->local) open_local_history();
-  else if (h->api && google_ok()) open_list(h->label, h->api);
+  else if (home_api(h)) open_list(h->label, h->api);
   else if (h->cookie && (cookies_ok || h->needs == 0)) open_list(h->label, h->cookie);
   else if (h->api || h->cookie) {
-    show_modal(h->label, "To see this, sign in: run \"Get YouTube Cookies\" on your PC, then open Sign in and help and press A.");
+    show_modal(h->label, google_ok() ? "This needs cookies.txt from your PC (see Sign in and help)."
+                                     : "To see this, open Sign in and help and press A to sign in with a code from your phone.");
   } else { import_cookies(); push_view(V_HELP, "Sign in and help"); }
 }
 
@@ -1442,15 +1450,15 @@ static void help_input(void)
     return;
   }
   if (state == AU_WAITING || state == AU_STARTING) return;
-  if (P(OK_BTN)) {                                   /* A always reloads cookies.txt */
+  if (P(B_START)) {
     import_cookies();
     show_toast(cookies_ok ? "cookies.txt loaded" : "No cookies.txt yet - run the PC helper");
   }
-  if (P(B_START) && ytapi_has_client(api) && !google_ok()) auth_start();
+  if (P(OK_BTN) && ytapi_has_client(api) && !google_ok()) auth_start();
   if (P(ALT2_BTN) && google_ok()) {
     ytapi_sign_out(api);
     google_account[0] = 0;
-    show_toast("Signed out of Google");
+    show_toast("Signed out");
   }
   if (P(ALT1_BTN)) {
     job j;
@@ -1703,11 +1711,11 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
     char cf[600], tf[600];
     gclient gc;
     snprintf(cf, sizeof(cf), "%s/google-client.txt", data_dir);
-    snprintf(tf, sizeof(tf), "%s/google-token", exists(home_dir) ? home_dir : data_dir);
     gauth_client_load(&gc, cf);
+    snprintf(tf, sizeof(tf), "%s/%s", exists(home_dir) ? home_dir : data_dir, gc.tv ? "youtube-tv-token" : "google-token");
     api = ytapi_create(&gc, tf);
     google_account[0] = 0;
-    logf_(RETRO_LOG_INFO, "google: %s, %s", ytapi_has_client(api) ? "client set" : "no client",
+    logf_(RETRO_LOG_INFO, "sign-in: %s, %s", gc.tv ? "YouTube on TV" : ytapi_has_client(api) ? "own Google client" : "no client",
           ytapi_signed_in(api) ? "signed in" : "not signed in");
   }
   pthread_mutex_init(&au.mu, NULL);

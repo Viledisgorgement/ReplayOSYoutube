@@ -1,16 +1,14 @@
-# Optional: QR sign-in with Google
+# Advanced: sign in with your own Google app
 
-Most people sign in with the PC helper (see the main README). This is the other way: a QR
-code on the TV that you approve on your phone, like a smart-TV app, with no PC at all.
+**You don't need this.** The normal sign-in (Sign in and help → A, then enter the code on your
+phone) works with no setup and gives more. This page is for people who want the official
+YouTube Data API with a Google Cloud app of their own instead.
 
 It gives you **Subscriptions** (newest uploads from channels you follow), **Liked videos**,
-**Your playlists** and **Subscribed channels**, through the official YouTube Data API. It
-**can't** give you watch history, watch later or home recommendations — YouTube doesn't
-share those with apps, and Google blocked the login YouTube's own TV app uses. For those,
-use the PC helper's cookies.txt.
+**Your playlists** and **Subscribed channels**. It **can't** give you the home feed, watch
+history or watch later, because the Data API doesn't have them.
 
-Because Google only lets *registered* apps into YouTube accounts, you create a free Google
-Cloud "app ID" once (about 5–10 minutes). You only do this once.
+You create a free Google Cloud "app ID" once (about 5–10 minutes):
 
 1. Go to [console.cloud.google.com](https://console.cloud.google.com) and create a project
    (any name, e.g. *ReplayOS Video*).
@@ -31,20 +29,21 @@ Cloud "app ID" once (about 5–10 minutes). You only do this once.
 6. **Clients → Create client**, type **TVs and Limited Input devices**, create, and copy
    the **Client ID** and **Client secret**.
 7. Put them on your ReplayOS storage in `youtube/google-client.txt`
-   (e.g. `X:\Games\replayos\youtube\google-client.txt`; the installer leaves a template there):
+   (e.g. `X:\Games\replayos\youtube\google-client.txt`; the installer leaves a template there),
+   and turn them on with `use_own_client = yes`:
    ```
+   use_own_client = yes
    client_id = 1234-abcd.apps.googleusercontent.com
    client_secret = GOCSPX-...
    ```
 
-Then on the TV: **Sign in and help → Start** shows the QR code. Scan it, approve on your
+Then reopen YouTube, and on the TV: **Sign in and help → A** shows the QR code. Scan it, approve on your
 phone, and you're signed in until you sign out (**Y**) or remove access at
 [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
 
-Keep the client in `google-client.txt` rather than in the repository. (You *can* instead add
-it as Actions secrets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` so every release has it
-built in and no file is needed — but then it's inside the public core file, where anyone who
-digs it out could use your app's daily allowance or get your app flagged.)
+Keep the client in `google-client.txt` rather than in the repository. (A client built in at
+compile time with `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` is also used only with
+`use_own_client = yes`.)
 
 The free YouTube API allowance is 10,000 units a day. The subscriptions feed costs about one
 unit per channel you follow and is cached for 10 minutes, so normal use stays well under it.

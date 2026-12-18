@@ -79,18 +79,15 @@ cat >"$STORAGE/youtube/README.txt" <<'TXT'
 YouTube for ReplayOS
 ====================
 
-SIGN IN WITH GOOGLE (QR code)
------------------------------
-YouTube > Sign in and help > A shows a QR code and a code to enter on your
-phone. That gives you Subscriptions, Liked videos, Playlists and Subscribed
-channels.
+SIGN IN
+-------
+YouTube > Sign in and help > A shows a code and a QR code. On your phone, scan
+it (or go to google.com/device), enter the code and press Allow. That gives you
+Home, Subscriptions, Watch history, Watch later, Liked videos and Playlists.
+Nothing to set up. Y on the same screen signs out.
 
-It needs a free Google "app ID" once (about 5 minutes), saved in
-google-client.txt in this folder. The steps are in the README on GitHub:
-https://github.com/Viledisgorgement/ReplayOSYoutube#sign-in-with-google-qr-code-like-a-smart-tv
-
-COOKIES.TXT (for Watch history and Watch later, which Google doesn't give apps)
---------------------------------------------------------------------------------
+COOKIES.TXT (a fallback, if the code sign-in ever stops working)
+----------------------------------------------------------------
 The core can also use your browser's YouTube cookies, saved as a file named
 cookies.txt in this folder (the "youtube" folder on your ReplayOS storage).
 
@@ -102,7 +99,7 @@ cookies.txt in this folder (the "youtube" folder on your ReplayOS storage).
 3. Close the private window straight away (if it stays open, YouTube changes
    the cookies and the exported ones stop working).
 4. Save the file here as cookies.txt.
-5. On the TV: YouTube > Sign-in and help > A (reload), or just reopen YouTube.
+5. On the TV: YouTube > Sign in and help > Start (reload), or just reopen YouTube.
 
 When it says your sign-in expired, do it again. The core keeps the cookies
 fresh while you use it, so this shouldn't be often.
@@ -135,10 +132,10 @@ TROUBLESHOOTING
 TXT
 say "wrote $STORAGE/youtube/README.txt"
 if [[ ! -f $STORAGE/youtube/google-client.txt ]]; then
-  printf '%s\n' '# Your Google "TVs and Limited Input devices" app ID, for Sign in with Google.' \
-    '# How to get one: see README.txt. Paste the two values after the = signs.' \
-    'client_id =' 'client_secret =' >"$STORAGE/youtube/google-client.txt"
-  say "added $STORAGE/youtube/google-client.txt (a template for Sign in with Google)"
+  printf '%s\n' '# Optional, advanced: your own Google "TVs and Limited Input devices" app ID.' \
+    '# You do NOT need this to sign in. See docs/GOOGLE_SIGNIN.md on GitHub.' \
+    'use_own_client = no' 'client_id =' 'client_secret =' >"$STORAGE/youtube/google-client.txt"
+  say "added $STORAGE/youtube/google-client.txt (optional, advanced)"
 fi
 
 if [[ $NORESTART -eq 1 ]]; then

@@ -109,7 +109,7 @@ if ($ok) {
   Line Green "Done. Saved your YouTube sign-in from $used to:"
   Line Green "  $out"
   Write-Host ""
-  Write-Host "On the TV: open YouTube, then Sign in and help, and press A to"
+  Write-Host "On the TV: open YouTube, then Sign in and help, and press Start to"
   Write-Host "reload - or just reopen YouTube. Subscriptions, history, watch"
   Write-Host "later, liked videos and playlists will work."
   Write-Host ""

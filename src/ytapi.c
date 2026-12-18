@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <strings.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -349,6 +350,409 @@ static int paged(ytapi *a, const char *base, int max, item_cb cb, void *ctx, cha
   return 0;
 }
 
+/* ---------- YouTube's TV API (after signing in as "YouTube on TV") ----------
+ *
+ * The same InnerTube API YouTube's TV app talks to, with the sign-in token. It
+ * has what the Data API doesn't: home, watch history, watch later. Replies are
+ * walked generically (lockupViewModel, tileRenderer, videoRenderer...), so a
+ * layout change on YouTube's side moves things around without breaking us. */
+
+#define TV_API "https://youtubei.googleapis.com/youtubei/v1/"
+#define TV_CLIENT_VERSION "7.20260707.07.00"
+#define TV_UA "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)"
+#define TV_PAGES 8              /* continuation pages followed per list */
+
+static int tv_post_once(const char *token, const char *endpoint, const char *body, cJSON **out, volatile int *cancel)
+{
+  *out = NULL;
+  char dir[] = "/tmp/yt-tv-XXXXXX";
+  if (!mkdtemp(dir)) return -1;
+  char cfg[64], data[64], res[64];
+  snprintf(cfg, sizeof(cfg), "%s/curl.cfg", dir);
+  snprintf(data, sizeof(data), "%s/body.json", dir);
+  snprintf(res, sizeof(res), "%s/out.json", dir);
+  int ok = 0;
+  int fd = open(data, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (fd >= 0) { size_t l = strlen(body); ok = write(fd, body, l) == (ssize_t)l; close(fd); }
+  fd = ok ? open(cfg, O_WRONLY | O_CREAT | O_TRUNC, 0600) : -1;
+  FILE *f = fd >= 0 ? fdopen(fd, "w") : NULL;
+  if (!f) { if (fd >= 0) close(fd); unlink(data); rmdir(dir); return -1; }
+  char hdr[2100], url[300], at[80];
+  if (token) { snprintf(hdr, sizeof(hdr), "Authorization: Bearer %s", token); cfg_quote(f, "header", hdr); }
+  cfg_quote(f, "header", "Content-Type: application/json");
+  cfg_quote(f, "header", "X-YouTube-Client-Name: 7");
+  cfg_quote(f, "header", "X-YouTube-Client-Version: " TV_CLIENT_VERSION);
+  cfg_quote(f, "user-agent", TV_UA);
+  snprintf(at, sizeof(at), "@%s", data);
+  cfg_quote(f, "data-binary", at);
+  snprintf(url, sizeof(url), TV_API "%s?prettyPrint=false", endpoint);
+  cfg_quote(f, "url", url);
+  cfg_quote(f, "output", res);
+  fclose(f);
+  const char *argv[] = { yt_curl(), "-sS", "--max-time", "30", "--compressed", "--config", cfg, NULL };
+  char *o = NULL;
+  int rc = yt_exec_full(argv, 45, cancel, &o);
+  free(o);
+  FILE *jf = fopen(res, "r");
+  if (jf) {
+    fseek(jf, 0, SEEK_END);
+    long len = ftell(jf);
+    fseek(jf, 0, SEEK_SET);
+    char *buf = len > 0 && len < (32 << 20) ? malloc((size_t)len + 1) : NULL;
+    if (buf && fread(buf, 1, (size_t)len, jf) == (size_t)len) { buf[len] = 0; *out = cJSON_Parse(buf); }
+    free(buf);
+    fclose(jf);
+  }
+  unlink(res);
+  unlink(data);
+  unlink(cfg);
+  rmdir(dir);
+  return rc < 0 || !*out ? -1 : 0;
+}
+
+/* POST {context, ...fields} to a TV API endpoint; refresh the token and retry once on 401. */
+static cJSON *tv_post(ytapi *a, const char *endpoint, cJSON *fields, char *err, size_t errlen, volatile int *cancel)
+{
+  cJSON *body = fields ? fields : cJSON_CreateObject();
+  cJSON *ctx = cJSON_AddObjectToObject(body, "context");
+  cJSON *cl = cJSON_AddObjectToObject(ctx, "client");
+  cJSON_AddStringToObject(cl, "clientName", "TVHTML5");
+  cJSON_AddStringToObject(cl, "clientVersion", TV_CLIENT_VERSION);
+  cJSON_AddStringToObject(cl, "userAgent", TV_UA);
+  cJSON_AddStringToObject(cl, "hl", "en");
+  char *txt = cJSON_PrintUnformatted(body);
+  cJSON_Delete(body);
+  if (!txt) { snprintf(err, errlen, "out of memory"); return NULL; }
+  cJSON *j = NULL;
+  for (int attempt = 0; attempt < 2; attempt++) {
+    char token[2048];
+    if (access_token(a, token, sizeof(token), attempt > 0, err, errlen, cancel) != 0) break;
+    cJSON_Delete(j);
+    j = NULL;
+    if (tv_post_once(token, endpoint, txt, &j, cancel) != 0) { snprintf(err, errlen, "Can't reach YouTube. Is the Pi online?"); break; }
+    if (cancel && *cancel) { snprintf(err, errlen, "cancelled"); break; }
+    int code = http_code(j);
+    if (code == 401 && attempt == 0) continue;
+    if (code) {
+      const char *m = pstr(j, "error.message");
+      if (code == 401 || code == 403) snprintf(err, errlen, "YouTube refused your sign-in (%d). Sign out and sign in again.", code);
+      else snprintf(err, errlen, "YouTube: %s", *m ? m : "error");
+      break;
+    }
+    free(txt);
+    return j;
+  }
+  free(txt);
+  cJSON_Delete(j);
+  return NULL;
+}
+
+/* simpleText / runs[] / content: the text of a YouTube text object */
+static void tv_text(const cJSON *t, char *out, size_t n)
+{
+  out[0] = 0;
+  if (!t) return;
+  if (cJSON_IsString(t)) { snprintf(out, n, "%s", t->valuestring); return; }
+  const cJSON *v = cJSON_GetObjectItemCaseSensitive(t, "simpleText");
+  if (!cJSON_IsString(v)) v = cJSON_GetObjectItemCaseSensitive(t, "content");
+  if (cJSON_IsString(v)) { snprintf(out, n, "%s", v->valuestring); return; }
+  const cJSON *runs = cJSON_GetObjectItemCaseSensitive(t, "runs"), *r;
+  size_t k = 0;
+  cJSON_ArrayForEach(r, runs) {
+    const cJSON *x = cJSON_GetObjectItemCaseSensitive(r, "text");
+    if (cJSON_IsString(x) && k < n) k += (size_t)snprintf(out + k, n - k, "%s", x->valuestring);
+  }
+}
+
+/* "1:02:03" -> 3723; 0 if it isn't a duration */
+static int tv_clock(const char *s)
+{
+  int total = 0, num = 0, colons = 0, digits = 0;
+  for (const char *p = s; *p; p++) {
+    if (isdigit((unsigned char)*p)) { num = num * 10 + (*p - '0'); digits++; }
+    else if (*p == ':') { total = total * 60 + num; num = 0; colons++; }
+    else return 0;
+  }
+  return colons && digits ? total * 60 + num : 0;
+}
+
+/* "539K views", "1.2M", "12,345 views" -> a number; -1 if none */
+static long long tv_count(const char *s)
+{
+  while (*s && !isdigit((unsigned char)*s)) s++;
+  if (!*s) return -1;
+  double v = 0, frac = 0, scale = 1;
+  int dot = 0;
+  for (; *s; s++) {
+    if (isdigit((unsigned char)*s)) { if (dot) { scale /= 10; frac += (*s - '0') * scale; } else v = v * 10 + (*s - '0'); }
+    else if (*s == ',') continue;
+    else if (*s == '.' && !dot) dot = 1;
+    else break;
+  }
+  v += frac;
+  while (*s == ' ') s++;
+  if (*s == 'K' || *s == 'k' || !strncasecmp(s, "thousand", 8)) v *= 1e3;
+  else if (*s == 'M' || !strncasecmp(s, "million", 7)) v *= 1e6;
+  else if (*s == 'B' || !strncasecmp(s, "billion", 7)) v *= 1e9;
+  return (long long)v;
+}
+
+/* the first string value named key anywhere under o (depth-first) */
+static const char *tv_find(const cJSON *o, const char *key, const char *prefix)
+{
+  if (!o) return NULL;
+  const cJSON *c;
+  if (cJSON_IsObject(o)) {
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, key);
+    if (cJSON_IsString(v) && (!prefix || !strncmp(v->valuestring, prefix, strlen(prefix)))) return v->valuestring;
+  }
+  cJSON_ArrayForEach(c, o) {
+    if (!cJSON_IsObject(c) && !cJSON_IsArray(c)) continue;
+    const char *r = tv_find(c, key, prefix);
+    if (r) return r;
+  }
+  return NULL;
+}
+
+static int tv_has_id(const yt_list *l, const char *id)
+{
+  for (int i = 0; i < l->n; i++) if (!strcmp(l->items[i].id, id)) return 1;
+  return 0;
+}
+
+static void tv_finish(yt_list *l, yt_item *x, const char *type)
+{
+  if (!x->id[0] || !x->title[0]) return;
+  x->views = x->views ? x->views : -1;
+  if (strstr(type, "PLAYLIST") || strstr(type, "MIX")) {
+    x->is_list = 1;
+    snprintf(x->url, sizeof(x->url), "api:playlist:%s", x->id);
+  } else if (strstr(type, "CHANNEL")) {
+    x->is_list = 1;
+    snprintf(x->channel_id, sizeof(x->channel_id), "%s", x->id);
+    snprintf(x->url, sizeof(x->url), "https://www.youtube.com/channel/%s/videos", x->id);
+  } else {
+    if (strlen(x->id) != 11) return;            /* not a video id */
+    snprintf(x->url, sizeof(x->url), "https://www.youtube.com/watch?v=%s", x->id);
+  }
+  if (!tv_has_id(l, x->id)) add_item(l, x);
+}
+
+/* the newer TV layout */
+static void tv_lockup(const cJSON *v, yt_list *l)
+{
+  yt_item x;
+  memset(&x, 0, sizeof(x));
+  snprintf(x.id, sizeof(x.id), "%s", pstr(v, "contentId"));
+  const char *type = pstr(v, "contentType");
+  const cJSON *md = path(v, "metadata.lockupMetadataViewModel");
+  tv_text(path(md, "title"), x.title, sizeof(x.title));
+  const cJSON *rows = path(md, "metadata.contentMetadataViewModel.metadataRows"), *row;
+  int part_no = 0;
+  cJSON_ArrayForEach(row, rows) {
+    const cJSON *parts = cJSON_GetObjectItemCaseSensitive(row, "metadataParts"), *p;
+    cJSON_ArrayForEach(p, parts) {
+      char t[128];
+      tv_text(cJSON_GetObjectItemCaseSensitive(p, "text"), t, sizeof(t));
+      const char *acc = pstr(p, "accessibilityLabel");
+      if (part_no == 0 && t[0]) snprintf(x.channel, sizeof(x.channel), "%s", t);
+      else if (strstr(acc, "view") || strstr(t, "view")) x.views = tv_count(*acc ? acc : t);
+      part_no++;
+    }
+  }
+  const char *cid = tv_find(v, "browseId", "UC");
+  if (cid) snprintf(x.channel_id, sizeof(x.channel_id), "%s", cid);
+  const char *badge = tv_find(path(v, "contentImage"), "text", NULL);
+  if (badge) {
+    x.duration = tv_clock(badge);
+    if (!strcasecmp(badge, "LIVE")) x.live = 1;
+  }
+  const char *style = tv_find(path(v, "contentImage"), "badgeStyle", NULL);
+  if (style && strstr(style, "LIVE")) x.live = 1;
+  if (!*type) type = "VIDEO";
+  tv_finish(l, &x, type);
+}
+
+/* the older TV layout */
+static void tv_tile(const cJSON *v, yt_list *l)
+{
+  yt_item x;
+  memset(&x, 0, sizeof(x));
+  snprintf(x.id, sizeof(x.id), "%s", pstr(v, "contentId"));
+  const char *type = pstr(v, "contentType");
+  tv_text(path(v, "metadata.tileMetadataRenderer.title"), x.title, sizeof(x.title));
+  const cJSON *lines = path(v, "metadata.tileMetadataRenderer.lines"), *ln;
+  int part_no = 0;
+  cJSON_ArrayForEach(ln, lines) {
+    const cJSON *items = path(ln, "lineRenderer.items"), *li;
+    cJSON_ArrayForEach(li, items) {
+      char t[128];
+      tv_text(path(li, "lineItemRenderer.text"), t, sizeof(t));
+      if (!t[0] || !strcmp(t, " • ") || !strcmp(t, "•")) continue;
+      if (part_no == 0) snprintf(x.channel, sizeof(x.channel), "%s", t);
+      else if (strstr(t, "view")) x.views = tv_count(t);
+      part_no++;
+    }
+  }
+  const cJSON *o;
+  cJSON_ArrayForEach(o, path(v, "header.tileHeaderRenderer.thumbnailOverlays")) {
+    const cJSON *ts = cJSON_GetObjectItemCaseSensitive(o, "thumbnailOverlayTimeStatusRenderer");
+    if (!ts) continue;
+    char t[32];
+    tv_text(cJSON_GetObjectItemCaseSensitive(ts, "text"), t, sizeof(t));
+    x.duration = tv_clock(t);
+    if (strstr(pstr(ts, "style"), "LIVE")) x.live = 1;
+  }
+  const char *cid = tv_find(v, "browseId", "UC");
+  if (cid) snprintf(x.channel_id, sizeof(x.channel_id), "%s", cid);
+  if (!x.id[0]) {
+    const char *vid = tv_find(path(v, "onSelectCommand"), "videoId", NULL);
+    if (vid) snprintf(x.id, sizeof(x.id), "%s", vid);
+  }
+  if (!*type) type = "VIDEO";
+  tv_finish(l, &x, type);
+}
+
+/* web-style renderers, in case YouTube sends those */
+static void tv_video(const cJSON *v, yt_list *l)
+{
+  yt_item x;
+  memset(&x, 0, sizeof(x));
+  snprintf(x.id, sizeof(x.id), "%s", pstr(v, "videoId"));
+  tv_text(cJSON_GetObjectItemCaseSensitive(v, "title"), x.title, sizeof(x.title));
+  tv_text(cJSON_GetObjectItemCaseSensitive(v, "shortBylineText"), x.channel, sizeof(x.channel));
+  if (!x.channel[0]) tv_text(cJSON_GetObjectItemCaseSensitive(v, "longBylineText"), x.channel, sizeof(x.channel));
+  char t[64];
+  tv_text(cJSON_GetObjectItemCaseSensitive(v, "lengthText"), t, sizeof(t));
+  x.duration = tv_clock(t);
+  tv_text(cJSON_GetObjectItemCaseSensitive(v, "viewCountText"), t, sizeof(t));
+  if (t[0]) x.views = tv_count(t);
+  const char *cid = tv_find(v, "browseId", "UC");
+  if (cid) snprintf(x.channel_id, sizeof(x.channel_id), "%s", cid);
+  tv_finish(l, &x, "VIDEO");
+}
+
+/* Collect items, and the continuation token nearest the top (the list's own,
+ * not a shelf's) */
+static void tv_walk(const cJSON *o, int depth, yt_list *l, char *cont, size_t cn, int *cont_depth)
+{
+  if (!o || depth > 120) return;
+  if (cJSON_IsObject(o)) {
+    const cJSON *v;
+    if ((v = cJSON_GetObjectItemCaseSensitive(o, "lockupViewModel"))) { tv_lockup(v, l); return; }
+    if ((v = cJSON_GetObjectItemCaseSensitive(o, "tileRenderer"))) { tv_tile(v, l); return; }
+    static const char *const vr[] = { "videoRenderer", "gridVideoRenderer", "compactVideoRenderer",
+                                      "playlistVideoRenderer", "playlistPanelVideoRenderer", NULL };
+    for (int i = 0; vr[i]; i++)
+      if ((v = cJSON_GetObjectItemCaseSensitive(o, vr[i]))) { tv_video(v, l); return; }
+    const char *tok = NULL;
+    if ((v = cJSON_GetObjectItemCaseSensitive(o, "nextContinuationData"))) tok = pstr(v, "continuation");
+    else if ((v = cJSON_GetObjectItemCaseSensitive(o, "continuationCommand"))) tok = pstr(v, "token");
+    if (tok && *tok && depth < *cont_depth) { snprintf(cont, cn, "%s", tok); *cont_depth = depth; }
+  }
+  const cJSON *c;
+  cJSON_ArrayForEach(c, o) {
+    if (cJSON_IsObject(c) || cJSON_IsArray(c)) {
+      const char *k = c->string;
+      if (k && (!strcmp(k, "menu") || !strcmp(k, "onLongPress") || !strcmp(k, "showMenuCommand") ||
+                !strcmp(k, "frameworkUpdates"))) continue;
+      tv_walk(c, depth + 1, l, cont, cn, cont_depth);
+    }
+  }
+}
+
+int ytapi_tv_parse(const char *json, yt_list *out, char *cont, size_t cn)
+{
+  if (cont && cn) cont[0] = 0;
+  cJSON *j = cJSON_Parse(json);
+  if (!j) return -1;
+  char tok[2048] = "";
+  int depth = 1 << 30;
+  tv_walk(j, 0, out, tok, sizeof(tok), &depth);
+  if (cont && cn) snprintf(cont, cn, "%s", tok);
+  cJSON_Delete(j);
+  return 0;
+}
+
+/* A browse id's items, following continuations up to max items. */
+static int tv_browse(ytapi *a, const char *browse_id, int max, yt_list *out, char *err, size_t errlen, volatile int *cancel)
+{
+  char cont[2048] = "";
+  for (int page = 0; page < TV_PAGES && out->n < max; page++) {
+    cJSON *f = cJSON_CreateObject();
+    if (page == 0) cJSON_AddStringToObject(f, "browseId", browse_id);
+    else cJSON_AddStringToObject(f, "continuation", cont);
+    cJSON *j = tv_post(a, "browse", f, err, errlen, cancel);
+    if (!j) return page ? 0 : -1;
+    int before = out->n, depth = 1 << 30;
+    cont[0] = 0;
+    tv_walk(j, 0, out, cont, sizeof(cont), &depth);
+    cJSON_Delete(j);
+    if (!cont[0] || out->n == before) break;
+  }
+  return 0;
+}
+
+static int tv_build(ytapi *a, const char *src, yt_list *out, char *err, size_t errlen, volatile int *cancel)
+{
+  static const struct { const char *src, *browse; int lists_only; } map[] = {
+    { "api:home", "FEwhat_to_watch", 0 },
+    { "api:subs", "FEsubscriptions", 0 },
+    { "api:history", "FEhistory", 0 },
+    { "api:wl", "VLWL", 0 },
+    { "api:liked", "VLLL", 0 },
+    { "api:playlists", "FEplaylist_aggregation", 1 },
+    { "api:channels", "FEchannels", 1 },
+  };
+  for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+    if (strcmp(src, map[i].src)) continue;
+    int rc = tv_browse(a, map[i].browse, LIST_MAX, out, err, errlen, cancel);
+    if (map[i].lists_only) {                      /* keep the playlists / channels */
+      int k = 0;
+      for (int n = 0; n < out->n; n++) if (out->items[n].is_list) out->items[k++] = out->items[n];
+      out->n = k;
+      if (rc == 0 && !out->n && !strcmp(src, "api:playlists")) {     /* older layout: the library page */
+        rc = tv_browse(a, "FEmy_youtube", LIST_MAX, out, err, errlen, cancel);
+        k = 0;
+        for (int n = 0; n < out->n; n++) if (out->items[n].is_list && out->items[n].url[0] == 'a') out->items[k++] = out->items[n];
+        out->n = k;
+      }
+    }
+    if (rc == 0 && !out->n) snprintf(err, errlen, "Nothing here yet.");
+    return rc == 0 && out->n ? 0 : -1;
+  }
+  if (!strncmp(src, "api:playlist:", 13)) {
+    char id[140];
+    snprintf(id, sizeof(id), "VL%s", src + 13);
+    for (char *p = id; *p; p++) if (!isalnum((unsigned char)*p) && *p != '_' && *p != '-') { *p = 0; break; }
+    int rc = tv_browse(a, id, LIST_MAX, out, err, errlen, cancel);
+    if (rc == 0 && !out->n) { snprintf(err, errlen, "This playlist is empty."); return -1; }
+    return rc;
+  }
+  snprintf(err, errlen, "unknown list %s", src);
+  return -1;
+}
+
+static int tv_account(ytapi *a, char *name, size_t n, char *err, size_t errlen, volatile int *cancel)
+{
+  cJSON *j = tv_post(a, "account/accounts_list", NULL, err, errlen, cancel);
+  if (!j) return -1;
+  /* the selected account's name */
+  const cJSON *stack[64];
+  int sp = 0;
+  stack[sp++] = j;
+  name[0] = 0;
+  while (sp && !name[0]) {
+    const cJSON *o = stack[--sp], *c;
+    const cJSON *an = cJSON_IsObject(o) ? cJSON_GetObjectItemCaseSensitive(o, "accountName") : NULL;
+    if (an) tv_text(an, name, n);
+    cJSON_ArrayForEach(c, o) if ((cJSON_IsObject(c) || cJSON_IsArray(c)) && sp < 64) stack[sp++] = c;
+  }
+  if (!name[0]) snprintf(name, n, "your YouTube account");
+  cJSON_Delete(j);
+  return 0;
+}
+
 /* ---------- sources ---------- */
 
 typedef struct { yt_list *l; } lctx;
@@ -475,9 +879,19 @@ static int build_feed(ytapi *a, yt_list *out, char *err, size_t errlen, volatile
 
 int ytapi_is_source(const char *s) { return s && !strncmp(s, "api:", 4); }
 
+int ytapi_supports(ytapi *a, const char *s)
+{
+  if (!a || !ytapi_is_source(s)) return 0;
+  if (a->client.tv) return 1;
+  return strcmp(s, "api:home") && strcmp(s, "api:history") && strcmp(s, "api:wl");
+}
+
+int ytapi_is_tv(ytapi *a) { return a && a->client.tv; }
+
 static int build(ytapi *a, const char *src, yt_list *out, char *err, size_t errlen, volatile int *cancel)
 {
   lctx c = { out };
+  if (a->client.tv) return tv_build(a, src, out, err, errlen, cancel);
   if (!strcmp(src, "api:subs")) return build_feed(a, out, err, errlen, cancel);
   if (!strcmp(src, "api:channels"))
     return paged(a, API "subscriptions?part=snippet&mine=true&maxResults=50&order=alphabetical", MAX_SUBS, sub_cb, &c,
@@ -548,6 +962,7 @@ void ytapi_flush(ytapi *a, const char *source)
 int ytapi_account(ytapi *a, char *name, size_t n, char *err, size_t errlen, volatile int *cancel)
 {
   name[0] = 0;
+  if (a->client.tv) return tv_account(a, name, n, err, errlen, cancel);
   cJSON *j = get_one(a, API "channels?part=snippet&mine=true", err, errlen, cancel);
   if (!j) return -1;
   const cJSON *items = path(j, "items");
