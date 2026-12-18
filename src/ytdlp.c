@@ -534,3 +534,23 @@ int yt_exec(const char *const argv[], int timeout_s, volatile int *cancel, char 
   free(eb.buf);
   return rc;
 }
+
+int yt_exec_full(const char *const argv[], int timeout_s, volatile int *cancel, char **out)
+{
+  yt_env e;
+  memset(&e, 0, sizeof(e));
+  yt_ctl ctl = { cancel, timeout_s };
+  sbuf o = { 0 }, eb = { 0 };
+  char err[256] = "";
+  int rc = run(&e, &ctl, (char *const *)argv, &o, &eb, err, sizeof(err));
+  free(eb.buf);
+  if (rc < 0) { free(o.buf); *out = NULL; return -1; }
+  *out = o.buf ? o.buf : strdup("");
+  return rc;
+}
+
+const char *yt_curl(void)
+{
+  const char *c = getenv("YOUTUBE_CURL");
+  return c && *c ? c : "/usr/bin/curl";
+}

@@ -35,7 +35,12 @@ jobs:
         run: make test && make host && tests/smoke.sh
       - name: Build for the Pi 5
         if: ${{ !steps.v.outputs.skip }}
-        run: make deps && make VERSION=${{ steps.v.outputs.tag }}
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+        run: |
+          [ -n "$GOOGLE_CLIENT_ID" ] && echo "Google sign-in client built in" || echo "no GOOGLE_CLIENT_ID secret: sign-in needs google-client.txt"
+          make deps && make VERSION=${{ steps.v.outputs.tag }} GOOGLE_CLIENT_ID="$GOOGLE_CLIENT_ID" GOOGLE_CLIENT_SECRET="$GOOGLE_CLIENT_SECRET"
       - name: Deno for aarch64
         if: ${{ !steps.v.outputs.skip }}
         run: |

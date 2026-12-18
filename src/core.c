@@ -25,6 +25,9 @@
 #include "store.h"
 #include "thumb.h"
 #include "update.h"
+#include "gauth.h"
+#include "ytapi.h"
+#include "vendor/qrcodegen.h"
 #include "ytdlp.h"
 
 #ifndef CORE_VERSION
@@ -248,6 +251,11 @@ static void setup_paths(const char *game)
  * on the storage changes. */
 static int cookies_ok;
 static long long cookies_time;
+
+/* Sign in with Google */
+static ytapi *api;
+static char google_account[128];
+static int google_ok(void) { return api && ytapi_signed_in(api); }
 static void import_cookies(void)
 {
   char src[600], dst[600];
@@ -344,7 +352,10 @@ static void *worker(void *arg)
     yt_ctl ctl = { &wk.cancel, j.kind == JOB_UPDATE ? 180 : 75 };
     double t0 = (double)clock();
     (void)t0;
-    if (j.kind == JOB_LIST) {
+    if (j.kind == JOB_LIST && ytapi_is_source(j.source)) {
+      r.ok = ytapi_list(api, j.source, j.first, j.last, &r.list, r.err, sizeof(r.err), &wk.cancel) == 0;
+      logf_(RETRO_LOG_INFO, "api %s [%d:%d]: %s (%d items)", j.source, j.first, j.last, r.ok ? "ok" : r.err, r.list.n);
+    } else if (j.kind == JOB_LIST) {
       r.ok = yt_list_fetch(&e, &ctl, j.source, j.first, j.last, &r.list, r.err, sizeof(r.err)) == 0;
       logf_(RETRO_LOG_INFO, "list %s [%d:%d]: %s (%d items)", j.source, j.first, j.last, r.ok ? "ok" : r.err, r.list.n);
     } else if (j.kind == JOB_RESOLVE) {
@@ -429,6 +440,12 @@ static void *background(void *arg)
   char v[64];
   if (yt_version(&e, v, sizeof(v)) == 0) snprintf(ytdlp_version, sizeof(ytdlp_version), "%s", v);
   else snprintf(ytdlp_version, sizeof(ytdlp_version), "not found");
+  if (api && ytapi_signed_in(api)) {
+    char name[128], err[256];
+    if (ytapi_account(api, name, sizeof(name), err, sizeof(err), &bg_cancel) == 0)
+      snprintf(google_account, sizeof(google_account), "%s", name);
+    else logf_(RETRO_LOG_WARN, "google account: %s", err);
+  }
   if (!cfg.autoupdate) return NULL;
   char latest[32];
   if (update_latest(latest, sizeof(latest), &bg_cancel) == 0) {
@@ -547,17 +564,20 @@ typedef struct {
 static view views[MAX_VIEWS];
 static int nviews;
 
-typedef struct { const char *label; const char *source; int needs_login; int local; } home_item;
+/* api: what it reads after "Sign in with Google"; cookie: through yt-dlp with
+ * cookies.txt (or anonymously). needs: 0 nothing, 1 any sign-in, 2 cookies only */
+typedef struct { const char *label; const char *api; const char *cookie; int needs; int local; } home_item;
 static const home_item home_items[] = {
-  { "Search", NULL, 0, 0 },
-  { "Subscriptions", ":ytsubs", 1, 0 },
-  { "Recommended", ":ytrec", 0, 0 },
-  { "Continue watching", NULL, 0, 1 },
-  { "Watch history", ":ythistory", 1, 0 },
-  { "Watch later", ":ytwatchlater", 1, 0 },
-  { "Liked videos", ":ytfav", 1, 0 },
-  { "Your playlists", "https://www.youtube.com/feed/playlists", 1, 0 },
-  { "Sign-in and help", NULL, 0, 0 },
+  { "Search", NULL, NULL, 0, 0 },
+  { "Subscriptions", "api:subs", ":ytsubs", 1, 0 },
+  { "Recommended", NULL, ":ytrec", 0, 0 },
+  { "Continue watching", NULL, NULL, 0, 1 },
+  { "Liked videos", "api:liked", ":ytfav", 1, 0 },
+  { "Your playlists", "api:playlists", "https://www.youtube.com/feed/playlists", 1, 0 },
+  { "Subscribed channels", "api:channels", "https://www.youtube.com/feed/channels", 1, 0 },
+  { "Watch history", NULL, ":ythistory", 2, 0 },
+  { "Watch later", NULL, ":ytwatchlater", 2, 0 },
+  { "Sign in and help", NULL, NULL, 0, 0 },
 };
 #define NHOME ((int)(sizeof(home_items) / sizeof(home_items[0])))
 
@@ -826,31 +846,43 @@ static void draw_hints(canvas *c, const char *hints)
 
 static void draw_bg(canvas *c) { osd_fill(c, 0, 0, W, H, C_BG); }
 
+static int home_available(const home_item *h)
+{
+  if (h->needs == 1) return google_ok() || cookies_ok;
+  if (h->needs == 2) return cookies_ok;
+  return 1;
+}
+
 static void draw_home(canvas *c, view *v)
 {
   draw_header(c, "YouTube");
-  int y = 66;
+  int y = 60;
   for (int i = 0; i < NHOME; i++) {
     int sel = i == v->sel;
     if (sel) {
-      osd_fill(c, 40, y - 6, W - 80, 32, C_SEL);
-      osd_fill(c, 40, y - 6, 6, 32, C_ACCENT);
+      osd_fill(c, 40, y - 6, W - 80, 30, C_SEL);
+      osd_fill(c, 40, y - 6, 6, 30, C_ACCENT);
     }
-    uint32_t col = home_items[i].needs_login && !cookies_ok ? C_DIM : C_TEXT;
-    osd_text(c, 64, y + 2, home_items[i].label, col, 1, 0);
-    if (home_items[i].needs_login && !cookies_ok) osd_text(c, W - 64 - 8 * 14, y + 2, "needs sign-in", C_FAINT, 0, 0);
-    y += 38;
+    int ok = home_available(&home_items[i]);
+    osd_text(c, 64, y + 2, home_items[i].label, ok ? C_TEXT : C_DIM, 1, 0);
+    if (!ok) {
+      const char *why = home_items[i].needs == 2 ? (google_ok() ? "needs cookies.txt" : "needs sign-in") : "needs sign-in";
+      osd_text(c, W - 64 - osd_text_width(why, 0), y + 2, why, C_FAINT, 0, 0);
+    }
+    y += 34;
   }
-  char status[160];
-  if (cookies_ok) snprintf(status, sizeof(status), "Signed in (cookies.txt)");
-  else snprintf(status, sizeof(status), "Not signed in - see Sign-in and help");
-  osd_text(c, 64, y + 4, status, cookies_ok ? C_GREEN : C_YELLOW, 0, 0);
+  char status[200];
+  if (google_ok()) snprintf(status, sizeof(status), "Signed in as %s%s", google_account[0] ? google_account : "your Google account",
+                            cookies_ok ? " (+ cookies.txt)" : "");
+  else if (cookies_ok) snprintf(status, sizeof(status), "Signed in with cookies.txt");
+  else snprintf(status, sizeof(status), "Not signed in - choose Sign in and help");
+  osd_text(c, 64, y + 2, status, google_ok() || cookies_ok ? C_GREEN : C_YELLOW, 0, W - 128);
   if (core_updated) {
-    osd_text(c, 64, y + 24, "Update installed: reopen YouTube to use it", C_GREEN, 0, 0);
+    osd_text(c, 64, y + 22, "Update installed: reopen YouTube to use it", C_GREEN, 0, 0);
   } else if (core_latest[0]) {
     char u[96];
     snprintf(u, sizeof(u), "Update %s available - press Select to install", core_latest);
-    osd_text(c, 64, y + 24, u, C_YELLOW, 0, 0);
+    osd_text(c, 64, y + 22, u, C_YELLOW, 0, 0);
   }
   draw_hints(c, core_latest[0] && !core_updated ? "A Open    Start Search    Select Install update"
                                                 : "A Open    Start Search");
@@ -923,7 +955,10 @@ static void draw_list(canvas *c, view *v)
   yt_item *it = &v->list.items[v->sel];
   osd_fill(c, 32, 56, THUMB_W, THUMB_H, C_PANEL);
   if (!it->is_list && !thumbs_draw(th, it->id, c, 32, 56)) osd_text(c, 32 + 60, 56 + 46, "...", C_FAINT, 1, 0);
-  if (it->is_list) osd_text(c, 32 + 40, 56 + 46, "PLAYLIST", C_DIM, 1, 0);
+  if (it->is_list) {
+    const char *k = strstr(it->url, "/channel/") || strstr(it->url, "/@") ? "CHANNEL" : "PLAYLIST";
+    osd_text(c, 32 + (THUMB_W - osd_text_width(k, 1)) / 2, 56 + 46, k, C_DIM, 1, 0);
+  }
   if (it->duration > 0 && !it->is_list) {
     char d[16];
     fmt_time(d, sizeof(d), it->duration);
@@ -976,42 +1011,179 @@ static void draw_list(canvas *c, view *v)
                             : "A Play   Y Channel   B Back   L/R Page   Start Reload");
 }
 
+/* ---------- Sign in with Google (device flow on its own thread) ---------- */
+
+enum { AU_IDLE, AU_STARTING, AU_WAITING, AU_DONE, AU_FAILED };
+static struct {
+  pthread_t th;
+  int live;
+  volatile int cancel;
+  pthread_mutex_t mu;
+  int state;
+  gdevice dev;
+  time_t expires;
+  char err[256];
+} au;
+
+static void au_set(int state, const char *err)
+{
+  pthread_mutex_lock(&au.mu);
+  au.state = state;
+  if (err) snprintf(au.err, sizeof(au.err), "%s", err);
+  pthread_mutex_unlock(&au.mu);
+}
+
+static void *auth_thread(void *arg)
+{
+  (void)arg;
+  pthread_setname_np(pthread_self(), "yt-signin");
+  gclient c = *ytapi_client(api);
+  gdevice d;
+  char err[256] = "";
+  if (gauth_device_start(&c, &d, err, sizeof(err), &au.cancel) != 0) {
+    logf_(RETRO_LOG_WARN, "sign-in: %s", err);
+    au_set(AU_FAILED, err);
+    return NULL;
+  }
+  pthread_mutex_lock(&au.mu);
+  au.dev = d;
+  au.expires = time(NULL) + d.expires_in;
+  au.state = AU_WAITING;
+  pthread_mutex_unlock(&au.mu);
+  logf_(RETRO_LOG_INFO, "sign-in: code %s at %s", d.user_code, d.url);
+  int interval = d.interval;
+  while (!au.cancel) {
+    for (int i = 0; i < interval * 10 && !au.cancel; i++) usleep(100000);
+    if (au.cancel) break;
+    if (time(NULL) > au.expires) { au_set(AU_FAILED, "The code expired. Press A for a new one."); return NULL; }
+    char refresh[512] = "", access[2048] = "";
+    int exp = 3600;
+    int r = gauth_device_poll(&c, &d, refresh, sizeof(refresh), access, sizeof(access), &exp, err, sizeof(err), &au.cancel);
+    if (r == 1) {
+      if (!refresh[0]) { au_set(AU_FAILED, "Google didn't send a lasting sign-in. Try again."); return NULL; }
+      ytapi_set_refresh(api, refresh, access, exp);
+      char name[128] = "", e2[256];
+      if (ytapi_account(api, name, sizeof(name), e2, sizeof(e2), &au.cancel) == 0)
+        snprintf(google_account, sizeof(google_account), "%s", name);
+      logf_(RETRO_LOG_INFO, "sign-in: signed in as %s", google_account);
+      au_set(AU_DONE, NULL);
+      return NULL;
+    }
+    if (r == 2) interval += 5;
+    if (r < 0) { logf_(RETRO_LOG_WARN, "sign-in: %s", err); au_set(AU_FAILED, err); return NULL; }
+  }
+  au_set(AU_IDLE, NULL);
+  return NULL;
+}
+
+static void auth_stop(void)
+{
+  if (!au.live) return;
+  au.cancel = 1;
+  pthread_join(au.th, NULL);
+  au.live = 0;
+}
+
+static void auth_start(void)
+{
+  auth_stop();
+  au.cancel = 0;
+  au.err[0] = 0;
+  au.state = AU_STARTING;
+  au.live = pthread_create(&au.th, NULL, auth_thread, NULL) == 0;
+  if (!au.live) au.state = AU_FAILED;
+}
+
+/* a QR code of text, scale px per module, with a white quiet zone */
+static int draw_qr(canvas *c, int x, int y, const char *text, int scale)
+{
+  uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(10)], tmp[qrcodegen_BUFFER_LEN_FOR_VERSION(10)];
+  if (!qrcodegen_encodeText(text, tmp, qr, qrcodegen_Ecc_MEDIUM, 1, 10, qrcodegen_Mask_AUTO, true)) return 0;
+  int n = qrcodegen_getSize(qr), q = 2;
+  int size = (n + 2 * q) * scale;
+  osd_fill(c, x, y, size, size, RGB(255, 255, 255));
+  for (int my = 0; my < n; my++)
+    for (int mx = 0; mx < n; mx++)
+      if (qrcodegen_getModule(qr, mx, my)) osd_fill(c, x + (mx + q) * scale, y + (my + q) * scale, scale, scale, 0);
+  return size;
+}
+
 static void draw_help(canvas *c, view *v)
 {
   (void)v;
-  draw_header(c, "Sign-in and help");
-  int y = 60;
+  draw_header(c, "Sign in and help");
   char line[700], t[64];
-  osd_text(c, 40, y, "SIGN IN", C_ACCENT, 1, 0); y += 24;
-  osd_text_wrap(c, 40, y, "Put a cookies.txt from your browser (signed in to YouTube) in this folder on your ReplayOS storage:", C_TEXT, 0, W - 80, 2, 18);
-  y += 38;
-  snprintf(line, sizeof(line), "%s/cookies.txt", data_dir);
-  osd_text(c, 56, y, line, C_YELLOW, 0, W - 96); y += 22;
-  osd_text_wrap(c, 40, y, "The README there says how to export it. Then come back to this screen.", C_DIM, 0, W - 80, 2, 18);
-  y += 42;
-  osd_text(c, 40, y, "STATUS", C_ACCENT, 1, 0); y += 24;
-  if (cookies_ok) {
-    time_t ct = (time_t)cookies_time;
-    struct tm tm;
-    localtime_r(&ct, &tm);
-    strftime(t, sizeof(t), "%Y-%m-%d", &tm);
-    snprintf(line, sizeof(line), "Signed in: cookies.txt from %s", t);
-    osd_text(c, 40, y, line, C_GREEN, 0, W - 80);
+  pthread_mutex_lock(&au.mu);
+  int state = au.state;
+  gdevice d = au.dev;
+  time_t exp = au.expires;
+  char aerr[256];
+  snprintf(aerr, sizeof(aerr), "%s", au.err);
+  pthread_mutex_unlock(&au.mu);
+
+  int y = 58;
+  if (state == AU_WAITING) {
+    int qs = draw_qr(c, 40, y + 4, d.url, 5);
+    int tx = 40 + qs + 28, tw = W - tx - 24;
+    osd_text(c, tx, y + 6, "On your phone, scan the code", C_TEXT, 0, tw);
+    osd_text(c, tx, y + 26, "or go to:", C_TEXT, 0, tw);
+    const char *u = d.url;
+    if (!strncmp(u, "https://", 8)) u += 8;
+    if (!strncmp(u, "www.", 4)) u += 4;
+    osd_text(c, tx, y + 52, u, C_YELLOW, 1, tw);
+    osd_text(c, tx, y + 86, "and enter this code:", C_TEXT, 0, tw);
+    osd_fill(c, tx - 8, y + 108, osd_text_width(d.user_code, 1) + 16, 34, RGB(8, 8, 8));
+    osd_text(c, tx, y + 117, d.user_code, C_TEXT, 1, tw);
+    long left = (long)(exp - time(NULL));
+    if (left < 0) left = 0;
+    snprintf(line, sizeof(line), "Waiting for you to say yes%s",
+             (frame_no / 20) % 4 == 0 ? "" : (frame_no / 20) % 4 == 1 ? "." : (frame_no / 20) % 4 == 2 ? ".." : "...");
+    osd_text(c, tx, y + 156, line, C_DIM, 0, tw);
+    snprintf(line, sizeof(line), "The code works for %ld:%02ld", left / 60, left % 60);
+    osd_text(c, tx, y + 176, line, C_FAINT, 0, tw);
+    y += (qs > 196 ? qs : 196) + 18;
   } else {
-    osd_text(c, 40, y, "Not signed in: no cookies.txt found", C_YELLOW, 0, W - 80);
+    osd_text(c, 40, y, "SIGN IN WITH GOOGLE", C_ACCENT, 1, 0);
+    y += 26;
+    if (google_ok()) {
+      snprintf(line, sizeof(line), "Signed in as %s.", google_account[0] ? google_account : "your Google account");
+      osd_text(c, 40, y, line, C_GREEN, 0, W - 80); y += 20;
+      osd_text_wrap(c, 40, y, "Subscriptions, liked videos, playlists and channels come from your account. Press Y to sign out.", C_DIM, 0, W - 80, 2, 18);
+      y += 40;
+    } else if (!ytapi_has_client(api)) {
+      osd_text_wrap(c, 40, y, "This copy needs a one-time setup first: a free Google Cloud 'TV' app ID in youtube/google-client.txt on your storage. The README there walks you through it (about 5 minutes).", C_YELLOW, 0, W - 80, 3, 18);
+      y += 60;
+    } else if (state == AU_STARTING) {
+      osd_text(c, 40, y, "Getting a code from Google...", C_TEXT, 0, 0); y += 40;
+    } else {
+      osd_text_wrap(c, 40, y, "Press A. You'll get a QR code and a short code to enter on your phone, like signing in on a smart TV.", C_TEXT, 0, W - 80, 2, 18);
+      y += 40;
+      if (state == AU_FAILED && aerr[0]) { osd_text_wrap(c, 40, y, aerr, C_YELLOW, 0, W - 80, 2, 18); y += 38; }
+    }
+    osd_text(c, 40, y, "COOKIES.TXT (OPTIONAL)", C_ACCENT, 1, 0); y += 24;
+    if (cookies_ok) {
+      time_t ct = (time_t)cookies_time;
+      struct tm tm;
+      localtime_r(&ct, &tm);
+      strftime(t, sizeof(t), "%Y-%m-%d", &tm);
+      snprintf(line, sizeof(line), "cookies.txt from %s: watch history and watch later work too.", t);
+      osd_text(c, 40, y, line, C_GREEN, 0, W - 80);
+      y += 20;
+    } else {
+      osd_text_wrap(c, 40, y, "Watch history, Watch later and age-restricted videos need a cookies.txt in youtube/ on your storage (see the README there).", C_DIM, 0, W - 80, 2, 18);
+      y += 40;
+    }
+    y += 6;
   }
-  y += 20;
+  osd_text(c, 40, y, "STATUS", C_ACCENT, 1, 0); y += 24;
   snprintf(line, sizeof(line), "yt-dlp: %s%s%s", ytdlp_version[0] ? ytdlp_version : "checking...",
            update_note[0] ? " - " : "", update_note);
   osd_text(c, 40, y, line, strcmp(ytdlp_version, "not found") ? C_TEXT : C_YELLOW, 0, W - 80); y += 20;
-  snprintf(line, sizeof(line), "Deno: %s", yenv.deno[0] ? "installed" : "not found (run the installer again)");
-  osd_text(c, 40, y, line, yenv.deno[0] ? C_TEXT : C_YELLOW, 0, W - 80); y += 20;
-  snprintf(line, sizeof(line), "Core: %s    Storage: %s", CORE_VERSION, storage_dir);
-  osd_text(c, 40, y, line, C_DIM, 0, W - 80); y += 28;
-  osd_text(c, 40, y, "CONTROLS IN A VIDEO", C_ACCENT, 1, 0); y += 24;
-  osd_text(c, 40, y, "A Pause   Left/Right 10 s   L/R 1 min   Y Picture (Auto/Fit/Zoom/Stretch)", C_TEXT, 0, W - 80); y += 18;
-  osd_text(c, 40, y, "Up Info   X Menu   Select From start   B Stop", C_TEXT, 0, W - 80);
-  draw_hints(c, "A Reload cookies.txt   X Update yt-dlp now   B Back");
+  snprintf(line, sizeof(line), "Deno: %s    Core: %s", yenv.deno[0] ? "installed" : "not found (run the installer again)", CORE_VERSION);
+  osd_text(c, 40, y, line, yenv.deno[0] ? C_TEXT : C_YELLOW, 0, W - 80);
+  if (state == AU_WAITING) draw_hints(c, "B Cancel");
+  else if (google_ok()) draw_hints(c, "Y Sign out   A Reload cookies.txt   X Update yt-dlp   B Back");
+  else draw_hints(c, ytapi_has_client(api) ? "A Sign in   X Update yt-dlp   B Back" : "A Reload cookies.txt   X Update yt-dlp   B Back");
 }
 
 static void draw_modal(canvas *c)
@@ -1137,8 +1309,12 @@ static void home_input(view *v)
   const home_item *h = &home_items[v->sel];
   if (v->sel == 0) { push_view(V_SEARCH, "Search"); kb_r = 1; kb_c = 0; }
   else if (h->local) open_local_history();
-  else if (h->source) open_list(h->label, h->source);
-  else { import_cookies(); push_view(V_HELP, "Sign-in and help"); }
+  else if (h->api && google_ok()) open_list(h->label, h->api);
+  else if (h->cookie && (cookies_ok || h->needs == 0)) open_list(h->label, h->cookie);
+  else if (h->api || h->cookie) {
+    show_modal(h->label, h->needs == 2 ? "YouTube doesn't share this with apps that sign in with Google. It needs a cookies.txt (see Sign in and help)."
+                                       : "Sign in first: choose Sign in and help.");
+  } else { import_cookies(); push_view(V_HELP, "Sign in and help"); }
 }
 
 static void query_add(const char *s)
@@ -1205,6 +1381,7 @@ static void list_input(view *v)
     yt_list_free(&v->list);
     v->sel = v->top = 0;
     v->more = 0;
+    if (ytapi_is_source(v->source)) ytapi_flush(api, v->source);
     load_list(v, 0);
     return;
   }
@@ -1235,10 +1412,31 @@ static void list_input(view *v)
 
 static void help_input(void)
 {
-  if (P(BACK_BTN)) { pop_view(); return; }
+  pthread_mutex_lock(&au.mu);
+  int state = au.state;
+  pthread_mutex_unlock(&au.mu);
+  if (state == AU_DONE) {
+    auth_stop();
+    au.state = AU_IDLE;
+    show_toast("Signed in as %s", google_account[0] ? google_account : "your Google account");
+  }
+  if (P(BACK_BTN)) {
+    if (state == AU_WAITING || state == AU_STARTING) { auth_stop(); au.state = AU_IDLE; return; }
+    pop_view();
+    return;
+  }
+  if (state == AU_WAITING || state == AU_STARTING) return;
   if (P(OK_BTN)) {
-    import_cookies();
-    show_toast(cookies_ok ? "cookies.txt loaded" : "No cookies.txt found");
+    if (!google_ok() && ytapi_has_client(api)) auth_start();
+    else {
+      import_cookies();
+      show_toast(cookies_ok ? "cookies.txt loaded" : "No cookies.txt found");
+    }
+  }
+  if (P(ALT2_BTN) && google_ok()) {
+    ytapi_sign_out(api);
+    google_account[0] = 0;
+    show_toast("Signed out of Google");
   }
   if (P(ALT1_BTN)) {
     job j;
@@ -1469,6 +1667,19 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
   logf_(RETRO_LOG_INFO, "core %s: storage %s, yt-dlp %s, deno %s, cookies %s, saves %s", CORE_VERSION,
         storage_dir, yenv.ytdlp, yenv.deno[0] ? yenv.deno : "-", cookies_ok ? yenv.cookies : "-", save_dir);
 
+  {
+    char cf[600], tf[600];
+    gclient gc;
+    snprintf(cf, sizeof(cf), "%s/google-client.txt", data_dir);
+    snprintf(tf, sizeof(tf), "%s/google-token", exists(home_dir) ? home_dir : data_dir);
+    gauth_client_load(&gc, cf);
+    api = ytapi_create(&gc, tf);
+    google_account[0] = 0;
+    logf_(RETRO_LOG_INFO, "google: %s, %s", ytapi_has_client(api) ? "client set" : "no client",
+          ytapi_signed_in(api) ? "signed in" : "not signed in");
+  }
+  pthread_mutex_init(&au.mu, NULL);
+  au.state = AU_IDLE;
   pl = player_create();
   th = thumbs_create();
   if (!pl) return false;
@@ -1506,12 +1717,15 @@ RETRO_API void retro_unload_game(void)
   bg_cancel = 1;
   if (bg_live) pthread_join(bg_th, NULL);
   bg_live = 0;
+  auth_stop();
   thumbs_destroy(th);
   th = NULL;
   player_destroy(pl);
   pl = NULL;
   while (nviews) view_free(&views[--nviews]);
   store_free(&st);
+  ytapi_destroy(api);
+  api = NULL;
   loaded = 0;
 }
 

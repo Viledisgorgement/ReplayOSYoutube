@@ -27,7 +27,7 @@ int update_is_newer(const char *a, const char *b)
 int update_latest(char *out, size_t n, volatile int *cancel)
 {
   out[0] = 0;
-  const char *argv[] = { "/usr/bin/curl", "-fsSL", "--max-time", "20",
+  const char *argv[] = { yt_curl(), "-fsSL", "--max-time", "20",
                          "https://github.com/" YT_REPO "/releases/latest/download/VERSION", NULL };
   char buf[128];
   if (yt_exec(argv, 30, cancel, buf, sizeof(buf)) != 0) return -1;

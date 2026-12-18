@@ -9,7 +9,7 @@ your subscriptions, watch history, watch later, liked videos and playlists, and
   have on YouTube and crops them, so 4:3 fills your CRT; real 16:9 is letterboxed.
   Y cycles Auto, Fit, Zoom and Stretch (for 4:3 that was uploaded stretched).
 - **240p or 480-line output**, overscan margin, 50/60 Hz.
-- **Signs in with your browser's cookies** (cookies.txt), so it sees your account.
+- **Sign in with a QR code** on your phone, like a smart TV app (or with cookies.txt).
 - **Updates itself:** yt-dlp once a day, and the core offers new releases of this
   repo on its home screen.
 
@@ -39,17 +39,58 @@ system list.
 
 ## Sign in
 
-Without signing in you can search and watch. For subscriptions, history, watch later,
-liked videos and playlists, give it your YouTube cookies:
+Without signing in you can search and watch. There are two ways to sign in, and you
+can use both.
+
+### Sign in with Google (QR code, like a smart TV)
+
+**Sign in and help → A** shows a QR code and a short code. Scan it with your phone (or go
+to google.com/device), enter the code, approve, and the TV is signed in. This gives you
+**Subscriptions** (the newest videos from the channels you follow), **Liked videos**,
+**Your playlists** and **Subscribed channels**. It stays signed in until you sign out
+(Y on that screen) or remove access in your Google account.
+
+It needs a free Google "app ID" once, because Google only gives YouTube access to
+registered apps. About 5 minutes:
+
+1. Go to [console.cloud.google.com](https://console.cloud.google.com), create a project
+   (any name, e.g. *ReplayOS YouTube*).
+2. **APIs & Services → Library**, find **YouTube Data API v3**, press **Enable**.
+3. **Google Auth Platform** (the OAuth consent screen) → **Get started**: an app name, your
+   email, audience **External**, then create it.
+4. **Audience → Publish app**. Otherwise Google signs the TV out every 7 days. It stays
+   "unverified", which is fine for you: when you sign in, Google warns that it hasn't
+   verified the app; choose **Advanced → Go to (your app)**.
+5. **Clients → Create client**, type **TVs and Limited Input devices**, create, and copy
+   the **Client ID** and **Client secret**.
+6. Put them on your ReplayOS storage in `youtube/google-client.txt`
+   (e.g. `X:\Games\replayos\youtube\google-client.txt`; the installer leaves a template there):
+   ```
+   client_id = 1234-abcd.apps.googleusercontent.com
+   client_secret = GOCSPX-...
+   ```
+   Or add them to this repo as Actions secrets `GOOGLE_CLIENT_ID` and
+   `GOOGLE_CLIENT_SECRET`: every release then has them built in and needs no file. (They
+   end up inside the public core file. Google treats a TV app's secret as not really
+   secret, but anyone who digs it out could use your app's daily allowance.)
+
+The YouTube API allows 10,000 units a day for free. The subscriptions feed costs about one
+unit per channel you follow and is kept for 10 minutes, so normal use stays far below it.
+
+**What the API can't do:** YouTube doesn't give apps your **watch history**, **watch
+later** or **home recommendations**, and Google has blocked the login YouTube's own TV app
+uses. For those, add cookies.txt too. ("Continue watching" on the home screen is this TV's
+own history and always works.)
+
+### cookies.txt (for watch history and watch later)
 
 1. On your PC, open a **private/incognito window** and sign in to youtube.com.
 2. Export the youtube.com cookies in Netscape format with an extension such as
    **cookies.txt** (Firefox) or **Get cookies.txt LOCALLY** (Chrome/Edge).
 3. **Close the private window** right away (otherwise YouTube rotates the cookies and
    the exported ones stop working).
-4. Save the file as `youtube/cookies.txt` on your ReplayOS storage
-   (for an NFS share, e.g. `X:\Games\replayos\youtube\cookies.txt`).
-5. On the TV: **Sign-in and help → A** reloads it.
+4. Save the file as `youtube/cookies.txt` on your ReplayOS storage.
+5. On the TV: **Sign in and help → A** reloads it.
 
 The cookies file is a key to your Google account: keep it to yourself. It only goes to
 YouTube. Using your account with yt-dlp is against YouTube's terms; Google rarely acts on

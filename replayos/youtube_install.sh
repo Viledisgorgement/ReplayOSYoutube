@@ -79,9 +79,19 @@ cat >"$STORAGE/youtube/README.txt" <<'TXT'
 YouTube for ReplayOS
 ====================
 
-SIGN IN (for Subscriptions, History, Watch later, Liked videos, Playlists)
-----------------------------------------------------------------------------
-The core signs in with your browser's YouTube cookies, saved as a file named
+SIGN IN WITH GOOGLE (QR code)
+-----------------------------
+YouTube > Sign in and help > A shows a QR code and a code to enter on your
+phone. That gives you Subscriptions, Liked videos, Playlists and Subscribed
+channels.
+
+It needs a free Google "app ID" once (about 5 minutes), saved in
+google-client.txt in this folder. The steps are in the README on GitHub:
+https://github.com/Viledisgorgement/ReplayOSYoutube#sign-in-with-google-qr-code-like-a-smart-tv
+
+COOKIES.TXT (for Watch history and Watch later, which Google doesn't give apps)
+--------------------------------------------------------------------------------
+The core can also use your browser's YouTube cookies, saved as a file named
 cookies.txt in this folder (the "youtube" folder on your ReplayOS storage).
 
 1. On your PC, open a PRIVATE / incognito window and sign in to youtube.com.
@@ -124,6 +134,12 @@ TROUBLESHOOTING
 - Extra > youtube_update.sh reinstalls the latest version.
 TXT
 say "wrote $STORAGE/youtube/README.txt"
+if [[ ! -f $STORAGE/youtube/google-client.txt ]]; then
+  printf '%s\n' '# Your Google "TVs and Limited Input devices" app ID, for Sign in with Google.' \
+    '# How to get one: see README.txt. Paste the two values after the = signs.' \
+    'client_id =' 'client_secret =' >"$STORAGE/youtube/google-client.txt"
+  say "added $STORAGE/youtube/google-client.txt (a template for Sign in with Google)"
+fi
 
 if [[ $NORESTART -eq 1 ]]; then
   if [[ $(startup_files) != "$before" ]]; then

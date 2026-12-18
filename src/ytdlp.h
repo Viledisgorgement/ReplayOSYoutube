@@ -75,6 +75,12 @@ int yt_self_update(const yt_env *env, const yt_ctl *ctl, char *out, size_t n);
  * the end of stderr) in out. */
 int yt_exec(const char *const argv[], int timeout_s, volatile int *cancel, char *out, size_t n);
 
+/* The same, with all of stdout (malloc'd, NUL-terminated) in *out. */
+int yt_exec_full(const char *const argv[], int timeout_s, volatile int *cancel, char **out);
+
+/* The curl program (YOUTUBE_CURL overrides it, for the tests). */
+const char *yt_curl(void);
+
 /* Parsing, separate so the tests can feed it canned output. */
 int yt_parse_item(char *line, yt_item *it);
 int yt_parse_stream(char *line, yt_stream *s);
