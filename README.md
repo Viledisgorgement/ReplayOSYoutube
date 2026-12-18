@@ -89,8 +89,9 @@ Xbox-style labels.
 | Video | A (or Start) | pause |
 | | Left / Right | 10 s back / forward (hold: 30 s) |
 | | L / R | 1 minute back / forward |
+| | L2 / R2 | volume down / up |
 | | Y | picture: Auto, Fit, Zoom, Stretch |
-| | X | menu: picture, from the start, channel, stop |
+| | X | menu: volume, picture, from the start, channel, stop |
 | | Up / Down | show / hide the info bar |
 | | Select | from the start |
 | | B | stop (it remembers where you were) |
@@ -98,9 +99,9 @@ Xbox-style labels.
 ## Settings
 
 In-game menu → **System Settings**: video quality (240p–720p, 480p default), picture
-(default mode), output (480 lines or 240p), overscan margin, refresh rate, resume, play the
-next video, add what you watch to your YouTube history, daily yt-dlp update, info bar
-timeout.
+(default mode), volume (50%–300%, 100% default), output (480 lines or 240p), overscan
+margin, refresh rate, resume, play the next video, add what you watch to your YouTube
+history, daily yt-dlp update, info bar timeout.
 
 ## Shortcuts
 

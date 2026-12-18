@@ -90,9 +90,14 @@ typedef struct {
   int autoupdate;
   int osd_seconds;
   int autoplay;
+  int volume;           /* playback volume, percent (100 = as-is) */
 } settings;
 
-static settings cfg = { 480, 0, ASPECT_AUTO, 0, 60, 1, 1, 1, 4, 0 };
+static settings cfg = { 480, 0, ASPECT_AUTO, 0, 60, 1, 1, 1, 4, 0, 100 };
+static int cur_volume = 100;   /* the volume in use (the X menu changes it for the session) */
+
+static const int volume_steps[] = { 50, 75, 100, 125, 150, 200, 300 };
+#define NVOL ((int)(sizeof(volume_steps) / sizeof(volume_steps[0])))
 
 static const struct retro_variable variables[] = {
   { "youtube_quality", "Video quality; 480p|360p|720p|240p" },
@@ -104,6 +109,7 @@ static const struct retro_variable variables[] = {
   { "youtube_autoplay", "Play the next video in the list; Off|On" },
   { "youtube_mark_watched", "Add what you watch to YouTube history; On|Off" },
   { "youtube_autoupdate", "Update yt-dlp once a day; On|Off" },
+  { "youtube_volume", "Volume; 100%|125%|150%|200%|300%|75%|50%" },
   { "youtube_osd", "Info bar timeout; 4 s|2 s|8 s" },
   { NULL, NULL },
 };
@@ -130,6 +136,7 @@ static void read_settings(void)
   if ((v = getvar("youtube_autoplay"))) cfg.autoplay = !strcmp(v, "On");
   if ((v = getvar("youtube_mark_watched"))) cfg.mark_watched = !strcmp(v, "On");
   if ((v = getvar("youtube_autoupdate"))) cfg.autoupdate = !strcmp(v, "On");
+  if ((v = getvar("youtube_volume"))) cfg.volume = atoi(v) > 0 ? atoi(v) : 100;
   if ((v = getvar("youtube_osd"))) cfg.osd_seconds = atoi(v) > 0 ? atoi(v) : 4;
 }
 
@@ -1277,21 +1284,24 @@ static void draw_player(canvas *c)
   }
   if (pv.menu) {
     const char *items[5];
-    char asp[48], chan[160];
+    char vol[48], asp[48], chan[160];
+    snprintf(vol, sizeof(vol), "Volume: %d%%", cur_volume);
     snprintf(asp, sizeof(asp), "Picture: %s", aspect_name(pv.aspect));
     snprintf(chan, sizeof(chan), "More from %s", pv.item.channel[0] ? pv.item.channel : "this channel");
-    items[0] = asp;
-    items[1] = "Start from the beginning";
-    items[2] = chan;
-    items[3] = "Stop watching";
-    int n = 4;
-    int bw = 400, bh = 30 + n * 30, bx = (W - bw) / 2, by = (H - bh) / 2;
+    items[0] = vol;
+    items[1] = asp;
+    items[2] = "Start from the beginning";
+    items[3] = chan;
+    items[4] = "Stop watching";
+    int n = 5;
+    int bw = 400, bh = 34 + n * 30, bx = (W - bw) / 2, by = (H - bh) / 2;
     osd_fill(c, bx, by, bw, bh, C_PANEL);
     osd_fill(c, bx, by, bw, 3, C_ACCENT);
     for (int i = 0; i < n; i++) {
       int yy = by + 16 + i * 30;
       if (i == pv.menu_sel) osd_fill(c, bx + 8, yy - 4, bw - 16, 26, C_SEL);
       osd_text(c, bx + 20, yy, items[i], C_TEXT, 0, bw - 40);
+      if (i <= 1) osd_text(c, bx + bw - 44, yy, "< >", C_FAINT, 0, 0);
     }
   }
 }
@@ -1457,28 +1467,43 @@ static void apply_seek_now(void)
   pv.seek_target = -1;
 }
 
+/* Move the volume one notch along volume_steps (the X menu, L2/R2). */
+static void step_volume(int dir)
+{
+  int best = 0;
+  for (int i = 1; i < NVOL; i++)
+    if (abs(volume_steps[i] - cur_volume) < abs(volume_steps[best] - cur_volume)) best = i;
+  int i = best + dir;
+  if (i < 0) i = 0;
+  if (i >= NVOL) i = NVOL - 1;
+  cur_volume = volume_steps[i];
+  show_toast("Volume %d%%", cur_volume);
+}
+
 static void player_input(void)
 {
   int osd = cfg.refresh * cfg.osd_seconds;
   if (pv.menu) {
-    if (P(B_UP)) pv.menu_sel = (pv.menu_sel + 3) % 4;
-    if (P(B_DOWN)) pv.menu_sel = (pv.menu_sel + 1) % 4;
+    if (P(B_UP)) pv.menu_sel = (pv.menu_sel + 4) % 5;
+    if (P(B_DOWN)) pv.menu_sel = (pv.menu_sel + 1) % 5;
     if (P(BACK_BTN) || P(B_X) || P(B_Y)) { pv.menu = 0; return; }
-    if (P(OK_BTN) || (pv.menu_sel == 0 && (P(B_LEFT) || P(B_RIGHT)))) {
+    int lr = P(B_LEFT) || P(B_RIGHT);
+    if (P(OK_BTN) || ((pv.menu_sel == 0 || pv.menu_sel == 1) && lr)) {
       switch (pv.menu_sel) {
-      case 0:
+      case 0: step_volume(P(B_LEFT) ? -1 : 1); break;
+      case 1:
         pv.aspect = (aspect_mode)((pv.aspect + (P(B_LEFT) ? ASPECT_COUNT - 1 : 1)) % ASPECT_COUNT);
         player_set_aspect(pl, pv.aspect);
         break;
-      case 1: pv.menu = 0; player_seek(pl, 0); break;
-      case 2: {
+      case 2: pv.menu = 0; player_seek(pl, 0); break;
+      case 3: {
         yt_item it = pv.item;
         pv.menu = 0;
         stop_playback(1);
         open_channel(it.channel, it.channel_id);
         break;
       }
-      case 3: pv.menu = 0; stop_playback(1); break;
+      case 4: pv.menu = 0; stop_playback(1); break;
       }
     }
     return;
@@ -1506,6 +1531,8 @@ static void player_input(void)
   if (P(B_UP)) pv.osd_until = frame_no + osd;
   if (P(B_DOWN)) pv.osd_until = 0;
   if (P(B_SELECT) && !pv.live) { player_seek(pl, 0); pv.osd_until = frame_no + osd; }
+  if (P(B_L2)) { step_volume(-1); pv.osd_until = frame_no + osd; }
+  if (P(B_R2)) { step_volume(1); pv.osd_until = frame_no + osd; }
   if (!pv.live) {
     double step = 0;
     if (P(B_LEFT)) step = held[B_LEFT] > 60 ? -30 : -10;
@@ -1649,6 +1676,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game)
   struct retro_keyboard_callback kcb = { keyboard_cb };
   env_cb(RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK, &kcb);
   read_settings();
+  cur_volume = cfg.volume;
   geometry_240 = cfg.out240;
 
   char err[256];
@@ -1803,7 +1831,9 @@ static void apply_settings_change(void)
   if (!env_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &upd) || !upd) return;
   int old_refresh = cfg.refresh;
   aspect_mode old_aspect = cfg.aspect;
+  int old_volume = cfg.volume;
   read_settings();
+  if (cfg.volume != old_volume) cur_volume = cfg.volume;
   if (cfg.refresh != old_refresh) {
     struct retro_system_av_info av;
     retro_get_system_av_info(&av);
@@ -1817,6 +1847,17 @@ static void apply_settings_change(void)
   }
   if (cfg.aspect != old_aspect && pv.active) { pv.aspect = cfg.aspect; player_set_aspect(pl, pv.aspect); }
   if (pl) player_set_margin(pl, cfg.margin);
+}
+
+/* Scale S16 stereo by percent, clamping at the limits (a simple boost for quiet
+ * videos; above 100% loud parts may clip, quiet ones just get louder). */
+static void apply_volume(int16_t *buf, size_t frames, int percent)
+{
+  if (percent == 100) return;
+  for (size_t i = 0; i < frames * 2; i++) {
+    int v = buf[i] * percent / 100;
+    buf[i] = v > 32767 ? 32767 : v < -32768 ? -32768 : (int16_t)v;
+  }
 }
 
 RETRO_API void retro_run(void)
@@ -1868,6 +1909,7 @@ RETRO_API void retro_run(void)
   size_t frames = (size_t)(AUDIO_RATE / cfg.refresh);
   if (pv.active && !pv.resolving) player_audio(pl, abuf, frames, 1.0 / cfg.refresh);
   else memset(abuf, 0, frames * 4);
+  apply_volume(abuf, frames, cur_volume);
 
   /* picture */
   canvas c = { fb, W, H };
