@@ -106,7 +106,8 @@ make test                    # unit tests
 make host && tests/smoke.sh  # a headless run against generated videos
 ```
 
-A tag `vX.Y.Z` builds and publishes a release (`.github/workflows/release.yml`); the
+Changing `VERSION` on main (e.g. to `v0.1.1`) builds and publishes a release
+(`.github/workflows/release.yml`); the
 installer and the core's updater use the latest release.
 
 Inspired by [RetroTV](https://github.com/chris-skitch/retrotv-libretro), which showed how

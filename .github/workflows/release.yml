@@ -1,9 +1,12 @@
-# Push a tag like v0.1.0 to publish a release: the core, the scripts, Deno for
-# the Pi, a VERSION file and SHA256SUMS. install.sh and the core's updater read it.
+# Change the VERSION file on main (e.g. v0.1.1) to publish a release: the core,
+# the scripts, Deno for the Pi, a VERSION file and SHA256SUMS. install.sh and the
+# core's updater read the latest release.
 name: release
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: [VERSION]
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -12,16 +15,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
+      - name: Version
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(tr -d ' \r\n' < VERSION)
+          [[ $v =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "VERSION must look like v1.2.3, not $v"; exit 1; }
+          if gh release view "$v" >/dev/null 2>&1; then echo "release $v exists already"; echo "skip=1" >> "$GITHUB_OUTPUT"; fi
+          echo "tag=$v" >> "$GITHUB_OUTPUT"
       - name: Tools
+        if: ${{ !steps.v.outputs.skip }}
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q libavformat-dev libavcodec-dev libswscale-dev libswresample-dev libavutil-dev ffmpeg unzip
           pip install ziglang
       - name: Test
+        if: ${{ !steps.v.outputs.skip }}
         run: make test && make host && tests/smoke.sh
       - name: Build for the Pi 5
-        run: make deps && make VERSION=${GITHUB_REF_NAME}
+        if: ${{ !steps.v.outputs.skip }}
+        run: make deps && make VERSION=${{ steps.v.outputs.tag }}
       - name: Deno for aarch64
+        if: ${{ !steps.v.outputs.skip }}
         run: |
           base=https://github.com/denoland/deno/releases/latest/download
           curl -fsSL -o deno.zip $base/deno-aarch64-unknown-linux-gnu.zip
@@ -30,18 +46,21 @@ jobs:
           unzip -o deno.zip deno
           tar -czf deno-aarch64.tar.gz deno
       - name: Package
+        if: ${{ !steps.v.outputs.skip }}
         run: |
           mkdir dist
           cp build/youtube_libretro.so dist/
           cp replayos/youtube_install.sh replayos/youtube_uninstall.sh replayos/youtube_update.sh dist/
           cp install.sh deno-aarch64.tar.gz dist/
-          echo "${GITHUB_REF_NAME}" > dist/VERSION
+          echo "${{ steps.v.outputs.tag }}" > dist/VERSION
           (cd dist && sha256sum youtube_libretro.so youtube_install.sh youtube_uninstall.sh youtube_update.sh install.sh deno-aarch64.tar.gz VERSION > SHA256SUMS)
           cat dist/SHA256SUMS
       - name: Publish
+        if: ${{ !steps.v.outputs.skip }}
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.v.outputs.tag }}
         run: |
           pre=""
-          case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes $pre
+          case "$TAG" in *-*) pre="--prerelease" ;; esac
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "$TAG" --generate-notes $pre
