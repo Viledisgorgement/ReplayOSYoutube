@@ -54,25 +54,36 @@ It needs a free Google "app ID" once, because Google only gives YouTube access t
 registered apps. About 5 minutes:
 
 1. Go to [console.cloud.google.com](https://console.cloud.google.com), create a project
-   (any name, e.g. *ReplayOS YouTube*).
+   (any name, e.g. *ReplayOS Video*).
 2. **APIs & Services → Library**, find **YouTube Data API v3**, press **Enable**.
 3. **Google Auth Platform** (the OAuth consent screen) → **Get started**: an app name, your
-   email, audience **External**, then create it.
-4. **Audience → Publish app**. Otherwise Google signs the TV out every 7 days. It stays
-   "unverified", which is fine for you: when you sign in, Google warns that it hasn't
-   verified the app; choose **Advanced → Go to (your app)**.
-5. **Clients → Create client**, type **TVs and Limited Input devices**, create, and copy
+   email, audience **External**, then create it. The app name **can't contain "YouTube" or
+   "Google"** (Google rejects it); something like *ReplayOS Video* or *CRT Tube Player* works.
+4. **Branding**: fill in the fields Google needs before it lets you publish:
+   - Application home page: `https://github.com/Viledisgorgement/ReplayOSYoutube`
+   - Application privacy policy link:
+     `https://github.com/Viledisgorgement/ReplayOSYoutube/blob/main/PRIVACY.md`
+   - Leave *Authorized domains* empty if it lets you; if it insists, add `github.com`.
+
+   (These links only work once the repository is public.)
+5. **Audience → Publish app.** Don't skip this: in *Testing* mode Google signs the TV out
+   every 7 days. The app stays "unverified", which is fine for you (up to 100 people may use
+   it): when you sign in, Google warns that it hasn't verified the app; choose
+   **Advanced → Go to (your app)**. You don't need to submit it for verification.
+6. **Clients → Create client**, type **TVs and Limited Input devices**, create, and copy
    the **Client ID** and **Client secret**.
-6. Put them on your ReplayOS storage in `youtube/google-client.txt`
+7. Put them on your ReplayOS storage in `youtube/google-client.txt`
    (e.g. `X:\Games\replayos\youtube\google-client.txt`; the installer leaves a template there):
    ```
    client_id = 1234-abcd.apps.googleusercontent.com
    client_secret = GOCSPX-...
    ```
-   Or add them to this repo as Actions secrets `GOOGLE_CLIENT_ID` and
-   `GOOGLE_CLIENT_SECRET`: every release then has them built in and needs no file. (They
-   end up inside the public core file. Google treats a TV app's secret as not really
-   secret, but anyone who digs it out could use your app's daily allowance.)
+   Then on the TV: **Sign in and help → A**.
+
+   Keep them in this file rather than in the repository. (You *can* add them as Actions
+   secrets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` so every release has them built
+   in, but then they're inside the public core file, and anyone who digs them out could use
+   your app's daily allowance or get your app flagged.)
 
 The YouTube API allows 10,000 units a day for free. The subscriptions feed costs about one
 unit per channel you follow and is kept for 10 minutes, so normal use stays far below it.
