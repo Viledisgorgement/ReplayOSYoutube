@@ -1,0 +1,47 @@
+# Push a tag like v0.1.0 to publish a release: the core, the scripts, Deno for
+# the Pi, a VERSION file and SHA256SUMS. install.sh and the core's updater read it.
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libavformat-dev libavcodec-dev libswscale-dev libswresample-dev libavutil-dev ffmpeg unzip
+          pip install ziglang
+      - name: Test
+        run: make test && make host && tests/smoke.sh
+      - name: Build for the Pi 5
+        run: make deps && make VERSION=${GITHUB_REF_NAME}
+      - name: Deno for aarch64
+        run: |
+          base=https://github.com/denoland/deno/releases/latest/download
+          curl -fsSL -o deno.zip $base/deno-aarch64-unknown-linux-gnu.zip
+          curl -fsSL -o deno.zip.sha256sum $base/deno-aarch64-unknown-linux-gnu.zip.sha256sum
+          echo "$(awk '{print $1}' deno.zip.sha256sum)  deno.zip" | sha256sum -c
+          unzip -o deno.zip deno
+          tar -czf deno-aarch64.tar.gz deno
+      - name: Package
+        run: |
+          mkdir dist
+          cp build/youtube_libretro.so dist/
+          cp replayos/youtube_install.sh replayos/youtube_uninstall.sh replayos/youtube_update.sh dist/
+          cp install.sh deno-aarch64.tar.gz dist/
+          echo "${GITHUB_REF_NAME}" > dist/VERSION
+          (cd dist && sha256sum youtube_libretro.so youtube_install.sh youtube_uninstall.sh youtube_update.sh install.sh deno-aarch64.tar.gz VERSION > SHA256SUMS)
+          cat dist/SHA256SUMS
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=""
+          case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes $pre

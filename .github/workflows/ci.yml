@@ -1,0 +1,26 @@
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libavformat-dev libavcodec-dev libswscale-dev libswresample-dev libavutil-dev ffmpeg
+          pip install ziglang
+      - name: Unit tests
+        run: make test
+      - name: Host build and a headless run
+        run: make host && tests/smoke.sh
+      - name: Pi 5 build
+        run: make deps && make
+      - uses: actions/upload-artifact@v4
+        with:
+          name: youtube_libretro.so
+          path: build/youtube_libretro.so
