@@ -11,11 +11,11 @@
 
 #include "ffapi.h"
 
-#define VQ 12                                 /* decoded pictures held (canvas size each) */
-#define AQ_FRAMES (AUDIO_RATE * 4)            /* 4 s of audio */
+#define VQ 48                                 /* decoded pictures held (canvas size each): ~1.6 s at 30 fps */
+#define AQ_FRAMES (AUDIO_RATE * 20)           /* 20 s of audio: a deep cushion against bursty CDN delivery */
 #define NANCHOR 64
-#define PREROLL 0.5                           /* seconds of audio before playing */
-#define REBUFFER 1.5                          /* ... after running dry */
+#define PREROLL 1.5                           /* seconds of audio before playing */
+#define REBUFFER 3.0                          /* ... after running dry */
 #define MEASURE_EVERY 6                       /* bar detection: every n-th picture */
 #define REOPEN_TRIES 3
 
@@ -145,6 +145,7 @@ static int input_open_av(input *in, const char **what)
   p_av_dict_set(&opt, "reconnect_streamed", "1", 0);
   p_av_dict_set(&opt, "reconnect_on_network_error", "1", 0);
   p_av_dict_set(&opt, "reconnect_delay_max", "4", 0);
+  p_av_dict_set(&opt, "multiple_requests", "1", 0);   /* reuse the HTTP connection: googlevideo serves in chunks */
   p_av_dict_set(&opt, "rw_timeout", "15000000", 0);
   if (in->ua && *in->ua) p_av_dict_set(&opt, "user_agent", in->ua, 0);
   in->fmt = p_avformat_alloc_context();
