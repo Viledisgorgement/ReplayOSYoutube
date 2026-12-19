@@ -1958,10 +1958,12 @@ RETRO_API void retro_run(void)
     stop_playback(0);
     if (cfg.autoplay) play_next_in_list();
   }
-  /* remember the position now and then, in case the power goes */
+  /* remember the position now and then, in case the power goes. Save on a
+   * background thread: the file lives on the network share, and a slow write
+   * from inside this loop would hitch audio and video. */
   if (pv.active && !pv.resolving && !pv.live && frame_no >= pv.save_at && player_state(pl) == PS_PLAYING) {
     store_touch(&st, &pv.item, player_position(pl), (long long)time(NULL));
-    store_save(&st);
+    store_save_async(&st);
     pv.save_at = frame_no + cfg.refresh * 30;
   }
   if (pv.active && !pv.resolving && !pv.announced && player_state(pl) == PS_PLAYING) {

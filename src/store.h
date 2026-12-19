@@ -28,6 +28,9 @@ void store_init(store *s, const char *dir);
 void store_free(store *s);
 void store_load(store *s);
 int store_save(store *s);
+/* Like store_save, but returns at once and writes on a background thread.
+ * Use during playback so a slow network write never hitches audio/video. */
+void store_save_async(store *s);
 
 /* Played (or still playing) at position; moves it to the top. */
 void store_touch(store *s, const yt_item *it, double position, long long now);

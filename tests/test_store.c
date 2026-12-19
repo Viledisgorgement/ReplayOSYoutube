@@ -32,7 +32,17 @@ int main(void)
   CHECK(t.nsearch == 1 && !strcmp(t.searches[0], "dogs"));
   for (int i = 0; i < HISTORY_MAX + 20; i++) { yt_item x = { 0 }; snprintf(x.id, sizeof(x.id), "v%d", i); store_touch(&t, &x, 0, i); }
   CHECK(t.nhist == HISTORY_MAX);
-  store_free(&s);
+  /* async save (used during playback) persists once the writer is flushed */
+  yt_item c = { 0 };
+  strcpy(c.id, "ccc"); strcpy(c.title, "Async");
+  store_touch(&s, &c, 42, 9);
+  store_save_async(&s);
+  store_free(&s);                 /* flushes and stops the background writer */
+  store u;
+  store_init(&u, dir);
+  store_load(&u);
+  CHECK(store_resume_at(&u, "ccc") == 42);
   store_free(&t);
+  store_free(&u);
   DONE();
 }
