@@ -11,11 +11,11 @@
 
 #include "ffapi.h"
 
-#define VQ 48                                 /* decoded pictures held (canvas size each): ~1.6 s at 30 fps */
-#define AQ_FRAMES (AUDIO_RATE * 20)           /* 20 s of audio: a deep cushion against bursty CDN delivery */
+#define VQ 60                                 /* decoded pictures held (canvas size each): ~2 s at 30 fps */
+#define AQ_FRAMES (AUDIO_RATE * 30)           /* 30 s of audio: a deep cushion for a weak Wi-Fi link */
 #define NANCHOR 64
-#define PREROLL 1.5                           /* seconds of audio before playing */
-#define REBUFFER 3.0                          /* ... after running dry */
+#define PREROLL 3.0                           /* seconds of audio before playing: ride out early dips */
+#define REBUFFER 6.0                          /* ... after running dry: refill well so it doesn't re-stall at once */
 #define MEASURE_EVERY 6                       /* bar detection: every n-th picture */
 #define REOPEN_TRIES 3
 

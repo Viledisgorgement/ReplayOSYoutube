@@ -94,14 +94,14 @@ typedef struct {
   int hide_shorts;      /* leave Shorts out of feeds and lists */
 } settings;
 
-static settings cfg = { 480, 0, ASPECT_AUTO, 0, 60, 1, 1, 1, 4, 0, 100, 1 };
+static settings cfg = { 360, 0, ASPECT_AUTO, 0, 60, 1, 1, 1, 4, 0, 100, 1 };
 static int cur_volume = 100;   /* the volume in use (the X menu changes it for the session) */
 
 static const int volume_steps[] = { 50, 75, 100, 125, 150, 200, 300 };
 #define NVOL ((int)(sizeof(volume_steps) / sizeof(volume_steps[0])))
 
 static const struct retro_variable variables[] = {
-  { "youtube_quality", "Video quality; 480p|360p|720p|240p" },
+  { "youtube_quality", "Video quality; 360p|480p|240p|720p" },
   { "youtube_aspect", "Picture; Auto (crop black bars)|Fit|Zoom|Stretch" },
   { "youtube_output", "Output; 480 lines|240p" },
   { "youtube_overscan", "Overscan margin; 0%|5%|10%" },
@@ -126,7 +126,7 @@ static const char *getvar(const char *key)
 static void read_settings(void)
 {
   const char *v;
-  if ((v = getvar("youtube_quality"))) cfg.quality = atoi(v) > 0 ? atoi(v) : 480;
+  if ((v = getvar("youtube_quality"))) cfg.quality = atoi(v) > 0 ? atoi(v) : 360;
   if ((v = getvar("youtube_aspect"))) {
     cfg.aspect = !strncmp(v, "Fit", 3) ? ASPECT_FIT : !strncmp(v, "Zoom", 4) ? ASPECT_ZOOM
                : !strncmp(v, "Stretch", 7) ? ASPECT_STRETCH : ASPECT_AUTO;
