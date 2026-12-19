@@ -92,9 +92,10 @@ typedef struct {
   int autoplay;
   int volume;           /* playback volume, percent (100 = as-is) */
   int hide_shorts;      /* leave Shorts out of feeds and lists */
+  int screen_pct;       /* shrink the whole picture for CRT overscan (100 = full) */
 } settings;
 
-static settings cfg = { 360, 0, ASPECT_AUTO, 0, 60, 1, 1, 1, 4, 0, 100, 1 };
+static settings cfg = { 360, 0, ASPECT_AUTO, 0, 60, 1, 1, 1, 4, 0, 100, 1, 100 };
 static int cur_volume = 100;   /* the volume in use (the X menu changes it for the session) */
 
 static const int volume_steps[] = { 50, 75, 100, 125, 150, 200, 300 };
@@ -105,6 +106,7 @@ static const struct retro_variable variables[] = {
   { "youtube_aspect", "Picture; Auto (crop black bars)|Fit|Zoom|Stretch" },
   { "youtube_output", "Output; 480 lines|240p" },
   { "youtube_overscan", "Overscan margin; 0%|5%|10%" },
+  { "youtube_screen_size", "Screen size (shrink to fit the CRT); Full|96%|92%|88%|84%|80%" },
   { "youtube_refresh", "Refresh rate; 60 Hz|50 Hz" },
   { "youtube_resume", "Resume where you left off; On|Off" },
   { "youtube_autoplay", "Play the next video in the list; Off|On" },
@@ -133,6 +135,7 @@ static void read_settings(void)
   }
   if ((v = getvar("youtube_output"))) cfg.out240 = !strcmp(v, "240p");
   if ((v = getvar("youtube_overscan"))) cfg.margin = atoi(v);
+  if ((v = getvar("youtube_screen_size"))) cfg.screen_pct = !strcmp(v, "Full") ? 100 : atoi(v) > 0 ? atoi(v) : 100;
   if ((v = getvar("youtube_refresh"))) cfg.refresh = atoi(v) == 50 ? 50 : 60;
   if ((v = getvar("youtube_resume"))) cfg.resume = !strcmp(v, "On");
   if ((v = getvar("youtube_autoplay"))) cfg.autoplay = !strcmp(v, "On");
@@ -861,6 +864,42 @@ static void fmt_views(char *out, size_t n, long long v)
 
 static uint32_t *fb;                 /* the canvas (W x H) */
 static uint32_t *out240;             /* 240p output */
+static uint32_t *fbshrink;           /* scratch for the "Screen size" shrink */
+
+/* Shrink the whole composed frame into a centered safe area with a black
+ * border, so a CRT's overscan doesn't cut off the title and the bottom bar.
+ * pct is 100 for no change, down to ~80. Bilinear, which a CRT softens anyway. */
+static void shrink_frame(uint32_t *buf, int pct)
+{
+  if (pct >= 100 || pct < 50) return;
+  int iw = W * pct / 100, ih = H * pct / 100;
+  int offx = (W - iw) / 2, offy = (H - ih) / 2;
+  memset(fbshrink, 0, (size_t)W * H * 4);
+  for (int dy = 0; dy < ih; dy++) {
+    float sy = (dy + 0.5f) * H / ih - 0.5f;
+    int y0 = (int)sy; if (y0 < 0) y0 = 0; if (y0 > H - 1) y0 = H - 1;
+    int y1 = y0 + 1 < H ? y0 + 1 : y0;
+    float fy = sy - (int)sy; if (fy < 0) fy = 0;
+    uint32_t *drow = fbshrink + (size_t)(offy + dy) * W + offx;
+    const uint32_t *r0 = buf + (size_t)y0 * W, *r1 = buf + (size_t)y1 * W;
+    for (int dx = 0; dx < iw; dx++) {
+      float sx = (dx + 0.5f) * W / iw - 0.5f;
+      int x0 = (int)sx; if (x0 < 0) x0 = 0; if (x0 > W - 1) x0 = W - 1;
+      int x1 = x0 + 1 < W ? x0 + 1 : x0;
+      float fx = sx - (int)sx; if (fx < 0) fx = 0;
+      uint32_t a = r0[x0], b = r0[x1], cc = r1[x0], d = r1[x1];
+      uint32_t out = 0;
+      for (int s = 0; s < 24; s += 8) {
+        float top = ((a >> s) & 0xff) * (1 - fx) + ((b >> s) & 0xff) * fx;
+        float bot = ((cc >> s) & 0xff) * (1 - fx) + ((d >> s) & 0xff) * fx;
+        int v = (int)(top * (1 - fy) + bot * fy + 0.5f);
+        out |= (uint32_t)(v & 0xff) << s;
+      }
+      drow[dx] = out;
+    }
+  }
+  memcpy(buf, fbshrink, (size_t)W * H * 4);
+}
 
 static void draw_header(canvas *c, const char *title)
 {
@@ -1684,6 +1723,7 @@ RETRO_API void retro_init(void)
 {
   fb = calloc((size_t)W * H, 4);
   out240 = calloc((size_t)W * (H / 2), 4);
+  fbshrink = calloc((size_t)W * H, 4);
   pthread_mutex_init(&wk.mu, NULL);
   pthread_cond_init(&wk.cv, NULL);
 }
@@ -1692,7 +1732,8 @@ RETRO_API void retro_deinit(void)
 {
   free(fb);
   free(out240);
-  fb = out240 = NULL;
+  free(fbshrink);
+  fb = out240 = fbshrink = NULL;
 }
 
 RETRO_API void retro_set_controller_port_device(unsigned port, unsigned device) { (void)port; (void)device; }
@@ -1957,6 +1998,8 @@ RETRO_API void retro_run(void)
   }
   draw_toast(&c);
   if (modal[0]) draw_modal(&c);
+
+  if (cfg.screen_pct < 100) shrink_frame(fb, cfg.screen_pct);
 
   if (geometry_240) {
     /* 240p: average each pair of lines (text sits on even lines, two tall, so
