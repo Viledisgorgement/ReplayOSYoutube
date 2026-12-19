@@ -1975,6 +1975,26 @@ RETRO_API void retro_run(void)
 
   if (getenv("YOUTUBE_DEBUG") && pv.active && !pv.resolving && frame_no % 30 == 0)
     logf_(RETRO_LOG_DEBUG, "player: state %d pos %.2f buffered %.2f", player_state(pl), player_position(pl), player_buffered(pl));
+  /* Log stalls so /tmp/youtube-core.log shows whether the buffer drains (too
+   * little bandwidth) or never fills (the stream is being throttled). */
+  {
+    static pstate prev_ps = PS_IDLE;
+    static int stall_frame = 0, stalls = 0;
+    if (pv.active && !pv.resolving) {
+      pstate ps = player_state(pl);
+      if (ps != prev_ps) {
+        if (prev_ps == PS_PLAYING && ps == PS_BUFFERING) {
+          stall_frame = frame_no;
+          logf_(RETRO_LOG_INFO, "stall #%d at %.0fs: buffered only %.1fs ahead",
+                ++stalls, player_position(pl), player_buffered(pl));
+        } else if (prev_ps == PS_BUFFERING && ps == PS_PLAYING && stall_frame) {
+          logf_(RETRO_LOG_INFO, "resumed after %.1fs paused (now %.1fs buffered)",
+                (frame_no - stall_frame) / (double)cfg.refresh, player_buffered(pl));
+        }
+        prev_ps = ps;
+      }
+    } else { prev_ps = PS_IDLE; stall_frame = 0; stalls = 0; }
+  }
   /* audio */
   size_t frames = (size_t)(AUDIO_RATE / cfg.refresh);
   if (pv.active && !pv.resolving) player_audio(pl, abuf, frames, 1.0 / cfg.refresh);
