@@ -69,6 +69,16 @@ double player_duration(player *p);
 /* Seconds of audio decoded ahead of the clock. */
 double player_buffered(player *p);
 
+/* Running diagnostics, for the log, to tell apart freeze causes. */
+typedef struct {
+  int vqueue;        /* decoded pictures queued right now */
+  double abuffered;  /* seconds of audio ahead of the clock */
+  long late;         /* video frames dropped for arriving late (slow decode / behind) */
+  long underruns;    /* times the audio ran dry while playing (rebuffers) */
+  long reopens;      /* times an input reconnected mid-video */
+} player_stats;
+void player_get_stats(player *p, player_stats *s);
+
 void player_set_aspect(player *p, aspect_mode m);
 void player_set_margin(player *p, int percent);
 

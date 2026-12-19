@@ -1973,8 +1973,15 @@ RETRO_API void retro_run(void)
     }
   }
 
-  if (getenv("YOUTUBE_DEBUG") && pv.active && !pv.resolving && frame_no % 30 == 0)
-    logf_(RETRO_LOG_DEBUG, "player: state %d pos %.2f buffered %.2f", player_state(pl), player_position(pl), player_buffered(pl));
+  /* Every ~2 s while playing, log the pipeline's health so a freeze shows its
+   * cause in /tmp/youtube-core.log: audio buffered ahead, pictures queued, and
+   * running counts of late (dropped) frames, audio underruns and reconnects. */
+  if (pv.active && !pv.resolving && player_state(pl) == PS_PLAYING && frame_no % (cfg.refresh * 2) == 0) {
+    player_stats ps;
+    player_get_stats(pl, &ps);
+    logf_(RETRO_LOG_INFO, "play %.0fs: audio %.1fs ahead, %d pics queued, late %ld, underruns %ld, reconnects %ld",
+          player_position(pl), ps.abuffered, ps.vqueue, ps.late, ps.underruns, ps.reopens);
+  }
   /* Log stalls so /tmp/youtube-core.log shows whether the buffer drains (too
    * little bandwidth) or never fills (the stream is being throttled). */
   {

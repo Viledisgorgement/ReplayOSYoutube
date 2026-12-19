@@ -60,6 +60,11 @@ struct player {
   double clock;                 /* seconds: the audio being played now */
   int paused;
   int rebuffering;
+
+  /* diagnostics */
+  atomic_long st_late;
+  atomic_long st_underruns;
+  atomic_long st_reopens;
 };
 
 struct input {
@@ -261,7 +266,7 @@ static void handle_video(input *in, AVFrame *f)
   aspect_mode mode = (aspect_mode)atomic_load(&p->aspect);
   int margin = atomic_load(&p->margin);
   pthread_mutex_unlock(&p->mu);
-  if (late) return;
+  if (late) { atomic_fetch_add(&p->st_late, 1); return; }
 
   double sar = 1.0;
   AVRational r = f->sample_aspect_ratio;
@@ -454,6 +459,7 @@ static void *input_thread(void *arg)
       if (r != AVERROR_EOF && in->reopen_left > 0 && !p->live && (dur <= 0 || in->last_pts < dur - 2)) {
         /* the connection dropped mid-video: open it again where we were */
         in->reopen_left--;
+        atomic_fetch_add(&p->st_reopens, 1);
         double at = in->last_pts;
         input_close_av(in);
         if (input_open_av(in, &what) == 0) {
@@ -550,6 +556,9 @@ int player_open(player *p, const player_source *src)
   p->nanc = 0;
   p->paused = 0;
   p->rebuffering = 0;
+  atomic_store(&p->st_late, 0);
+  atomic_store(&p->st_underruns, 0);
+  atomic_store(&p->st_reopens, 0);
   p->live = src->live;
   p->duration = src->live ? 0 : src->duration;
   p->seek_gen = 0;
@@ -660,6 +669,17 @@ double player_buffered(player *p)
   return b;
 }
 
+void player_get_stats(player *p, player_stats *s)
+{
+  pthread_mutex_lock(&p->mu);
+  s->vqueue = p->vcount;
+  s->abuffered = (double)(p->awrite - p->aread) / AUDIO_RATE;
+  pthread_mutex_unlock(&p->mu);
+  s->late = atomic_load(&p->st_late);
+  s->underruns = atomic_load(&p->st_underruns);
+  s->reopens = atomic_load(&p->st_reopens);
+}
+
 void player_set_aspect(player *p, aspect_mode m) { atomic_store(&p->aspect, (int)m); }
 void player_set_margin(player *p, int percent) { atomic_store(&p->margin, percent < 0 ? 0 : percent > 15 ? 15 : percent); }
 
@@ -699,6 +719,7 @@ void player_audio(player *p, int16_t *out, size_t frames, double frame_seconds)
       if (have == 0) {
         atomic_store(&p->state, PS_BUFFERING);      /* ran dry: wait for more */
         p->rebuffering = 1;
+        atomic_fetch_add(&p->st_underruns, 1);
       } else {
         size_t n = have < frames ? (size_t)have : frames;
         for (size_t i = 0; i < n; i++) {
